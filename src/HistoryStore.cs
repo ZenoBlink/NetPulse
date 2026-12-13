@@ -4,6 +4,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace NetPulse
 {
@@ -166,6 +168,7 @@ namespace NetPulse
         private static readonly double[] SmoothKernel = { 0.12, 0.22, 0.32, 0.22, 0.12 };
 
         private readonly object gate = new object();
+        private readonly object flushGate = new object();
         private readonly string historyDir;
         private readonly Dictionary<string, DailyHistoryFile> days = new Dictionary<string, DailyHistoryFile>(StringComparer.Ordinal);
         private readonly HashSet<string> dirtyDates = new HashSet<string>(StringComparer.Ordinal);
@@ -173,6 +176,7 @@ namespace NetPulse
         private DateTime lastPruneDate = DateTime.MinValue;
         private long version;
         private bool discarded;
+        private int flushQueued;
 
         internal HistoryStore(string dataDir)
         {
@@ -187,10 +191,13 @@ namespace NetPulse
 
         internal void DiscardPending()
         {
-            lock (gate)
+            lock (flushGate)
             {
-                discarded = true;
-                dirtyDates.Clear();
+                lock (gate)
+                {
+                    discarded = true;
+                    dirtyDates.Clear();
+                }
             }
         }
 
@@ -332,7 +339,7 @@ namespace NetPulse
                 if (lastFlushUtc == DateTime.MinValue || (utcNow - lastFlushUtc).TotalSeconds >= FlushIntervalSec)
                     shouldFlush = true;
             }
-            if (shouldFlush) Flush();
+            if (shouldFlush) FlushAsync();
         }
 
         internal void RecordEvent(string level, string title, int durationSec, DateTime localNow)
@@ -360,48 +367,74 @@ namespace NetPulse
                 dirtyDates.Add(dateKey);
                 version++;
             }
-            Flush();
+            FlushAsync();
+        }
+
+        internal void FlushAsync()
+        {
+            if (Interlocked.CompareExchange(ref flushQueued, 1, 0) != 0) return;
+            Task.Run(delegate
+            {
+                try
+                {
+                    while (true)
+                    {
+                        Flush();
+                        Interlocked.Exchange(ref flushQueued, 0);
+                        bool more;
+                        lock (gate) more = !discarded && dirtyDates.Count > 0;
+                        if (!more || Interlocked.CompareExchange(ref flushQueued, 1, 0) != 0) break;
+                    }
+                }
+                catch (Exception)
+                {
+                    Interlocked.Exchange(ref flushQueued, 0);
+                }
+            });
         }
 
         internal void Flush()
         {
-            var snapshots = new List<KeyValuePair<string, string>>();
-            lock (gate)
+            lock (flushGate)
             {
-                if (discarded || dirtyDates.Count == 0) return;
-                var serializer = ConfigStore.Serializer();
-                foreach (string key in dirtyDates)
+                var snapshots = new List<KeyValuePair<string, string>>();
+                lock (gate)
                 {
-                    DailyHistoryFile day;
-                    if (days.TryGetValue(key, out day))
+                    if (discarded || dirtyDates.Count == 0) return;
+                    var serializer = ConfigStore.Serializer();
+                    foreach (string key in dirtyDates)
                     {
-                        day.Buckets.Sort((a, b) => a.Slot.CompareTo(b.Slot));
-                        snapshots.Add(new KeyValuePair<string, string>(key, serializer.Serialize(day)));
+                        DailyHistoryFile day;
+                        if (days.TryGetValue(key, out day))
+                        {
+                            day.Buckets.Sort((a, b) => a.Slot.CompareTo(b.Slot));
+                            snapshots.Add(new KeyValuePair<string, string>(key, serializer.Serialize(day)));
+                        }
                     }
+                    dirtyDates.Clear();
                 }
-                dirtyDates.Clear();
-            }
-            var failedKeys = new List<string>();
-            int succeeded = 0;
-            for (int i = 0; i < snapshots.Count; i++)
-            {
-                string path = Path.Combine(historyDir, snapshots[i].Key + ".json");
-                try
+                var failedKeys = new List<string>();
+                int succeeded = 0;
+                for (int i = 0; i < snapshots.Count; i++)
                 {
-                    ConfigStore.WriteTextAtomic(path, snapshots[i].Value);
-                    succeeded++;
+                    string path = Path.Combine(historyDir, snapshots[i].Key + ".json");
+                    try
+                    {
+                        ConfigStore.WriteTextAtomic(path, snapshots[i].Value);
+                        succeeded++;
+                    }
+                    catch (IOException) { failedKeys.Add(snapshots[i].Key); }
+                    catch (UnauthorizedAccessException) { failedKeys.Add(snapshots[i].Key); }
                 }
-                catch (IOException) { failedKeys.Add(snapshots[i].Key); }
-                catch (UnauthorizedAccessException) { failedKeys.Add(snapshots[i].Key); }
-            }
-            lock (gate)
-            {
-                if (!discarded)
+                lock (gate)
                 {
-                    for (int i = 0; i < failedKeys.Count; i++)
-                        dirtyDates.Add(failedKeys[i]);
+                    if (!discarded)
+                    {
+                        for (int i = 0; i < failedKeys.Count; i++)
+                            dirtyDates.Add(failedKeys[i]);
+                    }
+                    if (succeeded > 0) lastFlushUtc = DateTime.UtcNow;
                 }
-                if (succeeded > 0) lastFlushUtc = DateTime.UtcNow;
             }
         }
 

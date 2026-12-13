@@ -808,8 +808,24 @@ namespace NetPulse
             new KeyValuePair<string, string>("karing", "Karing")
         };
 
+        private static readonly object CacheGate = new object();
+        private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(10);
+        private static TunInfo cachedTun;
+        private static DateTime cachedTunUtc = DateTime.MinValue;
+
+        internal static void InvalidateCache()
+        {
+            lock (CacheGate) cachedTunUtc = DateTime.MinValue;
+        }
+
         internal static TunInfo Detect()
         {
+            DateTime nowUtc = DateTime.UtcNow;
+            lock (CacheGate)
+            {
+                if (cachedTunUtc != DateTime.MinValue && (nowUtc - cachedTunUtc) < CacheTtl)
+                    return cachedTun;
+            }
             NetworkInterface[] nics;
             try { nics = NetworkInterface.GetAllNetworkInterfaces(); }
             catch (NetworkInformationException) { return null; }
@@ -844,6 +860,11 @@ namespace NetPulse
 
             if (best != null)
                 best.ClientName = DetectRunningClientName();
+            lock (CacheGate)
+            {
+                cachedTun = best;
+                cachedTunUtc = DateTime.UtcNow;
+            }
             return best;
         }
 

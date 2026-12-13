@@ -574,8 +574,8 @@ namespace NetPulse
 
             if (IsTaskbarMode)
             {
-                if (restore || placementPending) RestorePlacement(true);
-                else SyncTaskbar(true);
+                if (restore || placementPending || !visualVisible || !taskbarAvailable) RestorePlacement(true);
+                else if (!animation.Enabled) RenderFrame();
                 UpdatePointerTargets();
                 SetAnimation();
                 return;

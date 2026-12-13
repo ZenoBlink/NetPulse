@@ -452,6 +452,7 @@ namespace NetPulse
 
         private void ManualRefresh()
         {
+            TunDetector.InvalidateCache();
             if (engine != null) engine.InvalidateEgress();
             RequestProbe(true);
         }
@@ -658,6 +659,7 @@ namespace NetPulse
 
         private void BeginGrace()
         {
+            TunDetector.InvalidateCache();
             networkGeneration++;
             pendingFullAfterGrace = true;
             graceUntil = DateTime.UtcNow.AddSeconds(config.WakeGraceSeconds);

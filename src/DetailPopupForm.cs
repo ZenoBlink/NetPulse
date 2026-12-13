@@ -469,6 +469,8 @@ namespace NetPulse
         private string cachedHistoryKey;
         private HistoryPageLayout historyLayout;
         private PointF? hoverDip;
+        private long lastRenderMs = -10000;
+        private bool pendingRender;
 
         internal DetailPopupForm(
             Action refresh,
@@ -833,14 +835,16 @@ namespace NetPulse
         {
             bool transition = reveal.Running || pageOffset.Running || digits.Running || ratio.Running || status.Running || feedback.Running ||
                 cardMotion.Running || scrollDip != scrollTarget || (!busy && fx.Boost > 0.005f);
-            bool ambient = config != null && (config.Theme != "minimal" || busy);
-            if (!Visible || config == null || config.ReducedMotion || (!transition && !ambient))
+            bool onPage0 = pageIndex == 0 || pageOffset.Running;
+            bool ambient = onPage0 && config != null && (config.Theme != "minimal" || busy);
+            bool needsTick = transition || ambient || pendingRender;
+            if (!Visible || config == null || (config.ReducedMotion && !pendingRender) || !needsTick)
             {
                 StopAnimation();
                 return;
             }
-            int interval = transition ? 15 : 16;
-            precision.SetActive(true);
+            int interval = (transition || pendingRender) ? 15 : 16;
+            precision.SetActive(transition || ambient);
             if (animation.Interval != interval) animation.Interval = interval;
             if (!animation.Enabled)
             {
@@ -857,7 +861,18 @@ namespace NetPulse
 
         private void OnAnimateTick(object sender, EventArgs args)
         {
-            if (!Visible || config.ReducedMotion) { StopAnimation(); return; }
+            if (!Visible)
+            {
+                pendingRender = false;
+                StopAnimation();
+                return;
+            }
+            if (config.ReducedMotion)
+            {
+                if (pendingRender) Render();
+                UpdateTimers();
+                return;
+            }
             double dt = frame.Tick();
             reveal.Advance(dt);
             if (reveal.Value <= 0 && reveal.Target == 0)
@@ -873,7 +888,7 @@ namespace NetPulse
             cardMotion.Advance(dt);
             scrollDip += (scrollTarget - scrollDip) * (float)(1 - Math.Exp(-dt / 0.036));
             if (Math.Abs(scrollDip - scrollTarget) < 0.06f) scrollDip = scrollTarget;
-            fx.Advance(dt, busy);
+            if (pageIndex == 0 || pageOffset.Running) fx.Advance(dt, busy);
             Render();
             UpdateTimers();
         }
@@ -933,6 +948,7 @@ namespace NetPulse
         private void Render()
         {
             if (config == null || !IsHandleCreated) return;
+            pendingRender = false;
             int pad = DesktopUi.Scale(ShadowPadDip, dpi);
             Size bitmapSize = new Size(finalCardBounds.Width + pad * 2, finalCardBounds.Height + pad * 2);
             surface.Ensure(bitmapSize);
@@ -952,6 +968,7 @@ namespace NetPulse
                 fx, heroSnow, railSnow, digits, cardMotion, fonts, hits, ResolveBadgeBitmap, this);
 
             surface.Present(Handle, new Point(curX, curY), opacity);
+            lastRenderMs = clock.ElapsedMilliseconds;
         }
 
         private HistoryViewModel ResolveHistoryView()
@@ -1132,7 +1149,7 @@ namespace NetPulse
             }
             else if (trackHoverChart)
             {
-                Render();
+                RequestHoverRender();
             }
         }
 
@@ -1150,7 +1167,7 @@ namespace NetPulse
             }
             else if (hadChartHover)
             {
-                Render();
+                RequestHoverRender();
             }
         }
 
@@ -1177,10 +1194,22 @@ namespace NetPulse
             if (active != null && active == upKey) ExecuteAction(active);
         }
 
+        private void RequestHoverRender()
+        {
+            if (!Visible || config == null) return;
+            if (!animation.Enabled && (clock.ElapsedMilliseconds - lastRenderMs) >= 14)
+            {
+                Render();
+                return;
+            }
+            pendingRender = true;
+            UpdateTimers();
+        }
+
         private void UpdatePointer()
         {
             feedback.Set(hoverKey, pressKey, config.ReducedMotion);
-            Render();
+            RequestHoverRender();
             UpdateTimers();
         }
 
