@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="aurora" data-bar-theme="aurora" data-accent="blue">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>NetPulse</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="bar-themes.css">
+  <link rel="stylesheet" href="animations.css">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="icons.js"></script>
+  <script defer src="barFxMaterials.js"></script>
+  <script defer src="barFx.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <section id="settings-view" class="settings-shell" aria-label="设置与外观">
+    <header class="topbar settings-topbar">
+      <div class="identity">
+        <span class="brand-mark" data-icon="pulse"></span>
+        <div><strong>NetPulse</strong><span class="identity-caption">控制中心</span></div>
+      </div>
+      <div class="button-row">
+        <span id="settings-status" class="settings-status"></span>
+        <button class="button quiet" type="button" data-action="detail"><span data-icon="back"></span><span>返回详情</span></button>
+      </div>
+    </header>
+    <div class="settings-main">
+      <nav class="settings-nav" aria-label="设置分类" role="tablist" aria-orientation="vertical" id="settings-tabs"></nav>
+      <main id="settings-scroll" class="settings-scroll">
+        <section id="settings-pane" class="settings-pane" role="tabpanel"></section>
+      </main>
+    </div>
+  </section>
+
+  <template id="orb-reset-control">
+    <button type="button" class="button quiet" data-focus-id="reset-orb">重置悬浮窗位置</button>
+  </template>
+  <dialog id="site-dialog" aria-labelledby="site-dialog-title">
+    <form id="site-form" class="dialog-body">
+      <header class="dialog-header">
+        <h2 id="site-dialog-title">添加自定义站点</h2>
+        <button class="icon-button" type="button" data-close-dialog="site-dialog" data-icon="close" aria-label="关闭编辑"></button>
+      </header>
+      <div id="site-fields"></div>
+      <p id="site-error" class="field-error" role="alert" hidden></p>
+      <div class="form-actions">
+        <button class="button quiet" type="button" data-close-dialog="site-dialog">取消</button>
+        <button class="button primary" id="site-save" type="submit">保存站点</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="dialog-body">
+      <h2 id="confirm-title">删除站点</h2>
+      <p id="confirm-detail"></p>
+      <div class="form-actions">
+        <button class="button quiet" type="button" data-close-dialog="confirm-dialog" autofocus>取消</button>
+        <button class="button danger" id="confirm-button" type="button">删除</button>
+      </div>
+    </div>
+  </dialog>
+  <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
