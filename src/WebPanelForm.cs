@@ -22,16 +22,12 @@ namespace NetPulse
         };
         private const string RuntimeDownload = "https://developer.microsoft.com/microsoft-edge/webview2/";
         private readonly string uiDir, userDataDir;
-        private readonly Timer idle = new Timer { Interval = 120000 };
-        private readonly Timer revealSafety = new Timer { Interval = 2600 };
-        private readonly Timer fadeTimer = new Timer { Interval = 12 };
-        private readonly FrameClock frame = new FrameClock();
-        private readonly AnimationClockScope precision = new AnimationClockScope();
-        private readonly MotionValue fade = new MotionValue();
+        private readonly Timer idle = new Timer { Interval = 600000 };
         private readonly Action<WebPanelForm, string, Dictionary<string, object>> onMessage;
         private readonly Action<WebPanelForm> onDispose;
         private WebView2 web;
         private bool creating, ready, switching, closing;
+        private int suspendEpoch;
         private Point anchor;
         private AppConfig config;
         private string pendingTab;
@@ -50,61 +46,45 @@ namespace NetPulse
             MinimizeBox = true;
             MaximizeBox = true;
             TopMost = false;
+            DoubleBuffered = true;
             Text = "NetPulse · 设置与外观";
 
             idle.Tick += delegate { Dispose(); };
-            revealSafety.Tick += delegate { revealSafety.Stop(); if (PendingReveal) Reveal(); };
-            fadeTimer.Tick += OnFadeTick;
         }
 
         internal string Mode { get { return "settings"; } }
         internal bool Ready { get { return ready && !IsDisposed; } }
-        internal bool PendingReveal { get; private set; }
         internal Point PlacementAnchor { get { return anchor; } }
 
         internal void Open(Point placement, AppConfig settings, string initialTab = null)
         {
             if (IsDisposed) return;
             switching = true;
+            suspendEpoch++;
             idle.Stop();
-            StopFade();
             if (!string.IsNullOrEmpty(initialTab)) pendingTab = initialTab;
             try
             {
-                bool resize = !Visible && !PendingReveal;
+                bool resize = !Visible;
                 anchor = placement;
                 ApplyAppearance(settings);
                 if (resize || Bounds.Width < 200) Place();
 
+                ResumeWebViewIfNeeded();
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                if (!Visible) Show();
                 if (ready)
                 {
-                    PendingReveal = false;
-                    revealSafety.Stop();
-                    if (!Visible)
-                    {
-                        Opacity = settings.ReducedMotion ? 1.0 : 0.0;
-                        Show();
-                    }
-                    if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                    Post(new { type = "visibility", visible = true });
                     if (!string.IsNullOrEmpty(pendingTab))
                     {
                         Post(new { type = "openTab", tab = pendingTab });
                         pendingTab = null;
                     }
-                    Reveal();
                 }
-                else
-                {
-                    PendingReveal = true;
-                    if (!Visible)
-                    {
-                        Opacity = 0.0;
-                        Show();
-                    }
-                    if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-                    revealSafety.Stop();
-                    revealSafety.Start();
-                }
+                BringToFrontCleanly();
+                if (IsHandleCreated && !IsDisposed && !closing)
+                    BeginInvoke(new Action(BringToFrontCleanly));
             }
             finally { switching = false; }
             if (web == null && !creating) Initialize();
@@ -131,20 +111,40 @@ namespace NetPulse
         internal void ApplyAppearance(AppConfig settings)
         {
             config = settings;
-            if (settings.ReducedMotion && fadeTimer.Enabled)
-            {
-                StopFade();
-                Opacity = 1;
-            }
             bool dark = DesktopUi.IsDark(config);
             Color page = PageColor(config, dark);
             BackColor = page;
             if (web != null) web.DefaultBackgroundColor = page;
-            if (IsHandleCreated)
+            ApplyTitleBarTheme(dark);
+            if (!ready && Visible) Invalidate();
+        }
+
+        private void ApplyTitleBarTheme(bool dark)
+        {
+            if (!IsHandleCreated) return;
+            int useDark = dark ? 1 : 0;
+            if (DwmSetWindowAttribute(Handle, 20, ref useDark, sizeof(int)) != 0)
+                DwmSetWindowAttribute(Handle, 19, ref useDark, sizeof(int));
+        }
+
+        protected override void OnHandleCreated(EventArgs args)
+        {
+            base.OnHandleCreated(args);
+            ApplyTitleBarTheme(config != null ? DesktopUi.IsDark(config) : DesktopUi.SystemUsesDark());
+        }
+
+        protected override void OnPaint(PaintEventArgs args)
+        {
+            base.OnPaint(args);
+            if (ready || (web != null && web.Visible)) return;
+            bool dark = config != null ? DesktopUi.IsDark(config) : DesktopUi.SystemUsesDark();
+            Color ink = BarFxNative.Rgb(dark ? 0xb7c4d8 : 0x526174);
+            using (var font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Regular))
+            using (var brush = new SolidBrush(ink))
+            using (var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             {
-                int useDark = dark ? 1 : 0;
-                if (DwmSetWindowAttribute(Handle, 20, ref useDark, sizeof(int)) != 0)
-                    DwmSetWindowAttribute(Handle, 19, ref useDark, sizeof(int));
+                args.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                args.Graphics.DrawString("正在载入设置…", font, brush, ClientRectangle, fmt);
             }
         }
 
@@ -168,50 +168,38 @@ namespace NetPulse
                 "watch.observe(document,{childList:true});}})();";
         }
 
-        private void Reveal()
+        private void ResumeWebViewIfNeeded()
         {
-            if (IsDisposed || closing) return;
-            PendingReveal = false;
-            revealSafety.Stop();
-            if (!Visible) Show();
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            if (IsDisposed || closing || web == null) return;
+            try
+            {
+                CoreWebView2 core = web.CoreWebView2;
+                if (core != null && core.IsSuspended) core.Resume();
+            }
+            catch (InvalidOperationException) { }
+            catch (COMException) { }
+        }
+
+        private void BringToFrontCleanly()
+        {
+            if (IsDisposed || closing || !Visible) return;
+            if (WindowState == FormWindowState.Minimized)
+            {
+                ShowWindow(Handle, 9 /* SW_RESTORE */);
+                WindowState = FormWindowState.Normal;
+            }
+            BringToFront();
+            SetForegroundWindow(Handle);
             Activate();
+            if (GetForegroundWindow() != Handle)
+            {
+                const uint flags = 0x0001 | 0x0002; // SWP_NOSIZE | SWP_NOMOVE
+                SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, flags);
+                SetWindowPos(Handle, new IntPtr(-2), 0, 0, 0, 0, flags);
+                SetForegroundWindow(Handle);
+                Activate();
+            }
             if (web != null && ready) web.Focus();
-            if (config != null && config.ReducedMotion)
-            {
-                StopFade();
-                Opacity = 1.0;
-                return;
-            }
-            if (Opacity >= 0.99)
-            {
-                StopFade();
-                Opacity = 1.0;
-                return;
-            }
-            fade.Snap(Opacity);
-            fade.To(1, 0.11);
-            frame.Reset();
-            precision.SetActive(true);
-            fadeTimer.Start();
-        }
-
-        private void OnFadeTick(object sender, EventArgs args)
-        {
-            if (IsDisposed || !Visible)
-            {
-                StopFade();
-                return;
-            }
-            fade.Advance(frame.Tick());
-            Opacity = fade.Value;
-            if (!fade.Running) StopFade();
-        }
-
-        private void StopFade()
-        {
-            fadeTimer.Stop();
-            precision.SetActive(false);
         }
 
         private async void Initialize()
@@ -221,7 +209,7 @@ namespace NetPulse
             {
                 foreach (string asset in RequiredAssets)
                     if (!File.Exists(Path.Combine(uiDir, asset))) throw new FileNotFoundException("缺少窗口资源。", asset);
-                var options = new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-component-update --no-first-run");
+                var options = new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-component-update --no-first-run --no-proxy-server");
                 CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, userDataDir, options);
                 if (IsDisposed) return;
                 var control = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor, Visible = false };
@@ -317,19 +305,19 @@ namespace NetPulse
             if (type == "ready")
             {
                 ready = true;
-                Post(new { type = "visibility", visible = Visible || PendingReveal });
+                Post(new { type = "visibility", visible = Visible && WindowState != FormWindowState.Minimized });
                 if (!string.IsNullOrEmpty(pendingTab))
                 {
                     Post(new { type = "openTab", tab = pendingTab });
                     pendingTab = null;
                 }
+                if (Visible && web != null) web.Focus();
             }
             else if (type == "painted")
             {
-                if (PendingReveal) Reveal();
                 return;
             }
-            if ((Visible || PendingReveal || type == "ready" || type == "saveSettings") && IsHandleCreated && !IsDisposed && !closing)
+            if ((Visible || type == "ready" || type == "saveSettings") && IsHandleCreated && !IsDisposed && !closing)
             {
                 var payloadCopy = payload ?? new Dictionary<string, object>();
                 BeginInvoke(new Action(delegate
@@ -351,9 +339,7 @@ namespace NetPulse
         private void Fail(string reason, bool download)
         {
             if (IsDisposed || closing) return;
-            bool wasShown = Visible || PendingReveal;
-            PendingReveal = false;
-            revealSafety.Stop();
+            bool wasShown = Visible;
             HidePanel();
             Dispose();
             if (!wasShown) return;
@@ -369,23 +355,24 @@ namespace NetPulse
         internal void HidePanel()
         {
             if (IsDisposed) return;
-            PendingReveal = false;
-            revealSafety.Stop();
-            StopFade();
+            int epoch = ++suspendEpoch;
             if (!Visible) return;
             Hide();
             idle.Stop();
             idle.Start();
-            SuspendHiddenAsync();
+            SuspendHiddenAsync(epoch);
         }
 
-        private async void SuspendHiddenAsync()
+        private async void SuspendHiddenAsync(int epoch)
         {
             try
             {
-                await Task.Delay(150);
-                if (!Visible && !IsDisposed && !closing && web != null && web.CoreWebView2 != null)
-                    await web.CoreWebView2.TrySuspendAsync();
+                await Task.Delay(300);
+                if (epoch != suspendEpoch || Visible || IsDisposed || closing || web == null || web.CoreWebView2 == null) return;
+                CoreWebView2 core = web.CoreWebView2;
+                await core.TrySuspendAsync();
+                if ((epoch != suspendEpoch || Visible) && !IsDisposed && !closing && core.IsSuspended)
+                    core.Resume();
             }
             catch (Exception)
             {
@@ -403,7 +390,7 @@ namespace NetPulse
         {
             base.OnVisibleChanged(args);
             if (closing) return;
-            if (!Visible) StopFade();
+            if (Visible) ResumeWebViewIfNeeded();
             Post(new { type = "visibility", visible = Visible && WindowState != FormWindowState.Minimized });
         }
 
@@ -423,11 +410,8 @@ namespace NetPulse
             {
                 closing = true;
                 ready = false;
-                PendingReveal = false;
+                suspendEpoch++;
                 idle.Dispose();
-                revealSafety.Dispose();
-                precision.Dispose();
-                fadeTimer.Dispose();
                 if (web != null)
                 {
                     web.Dispose();
@@ -440,5 +424,20 @@ namespace NetPulse
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ShowWindow(IntPtr window, int command);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr window);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     }
 }

@@ -27,7 +27,8 @@ namespace NetPulse
         private readonly FaviconFetcher favicons;
         private readonly Control dispatcher = new Control();
         private readonly NotifyIcon tray = new NotifyIcon();
-        private readonly ContextMenuStrip menu = new ContextMenuStrip();
+        private readonly ToolWindowContextMenu menu = new ToolWindowContextMenu();
+        private readonly HiddenMenuHost menuHost = new HiddenMenuHost();
         private readonly Timer scheduler = new Timer();
         private readonly Timer networkDebounce = new Timer { Interval = 600 };
         private readonly Timer displayLayout = new Timer { Interval = 250 };
@@ -98,11 +99,13 @@ namespace NetPulse
             });
             orbItem = Item(menu.Items, "显示悬浮窗", ToggleOrb);
             ToolStripMenuItem placement = Item(menu.Items, "展示位置", null);
+            placement.DropDown = new ToolWindowDropDownMenu();
             placement.Enabled = true;
             floatingItem = Item(placement.DropDownItems, "桌面悬浮窗", () => SetOrbPlacement("floating"));
             taskbarItem = Item(placement.DropDownItems, "任务栏嵌入", () => SetOrbPlacement("taskbar"));
             pauseItem = Item(menu.Items, "", TogglePause);
             ToolStripMenuItem intervals = Item(menu.Items, "闲时检测间隔", null);
+            intervals.DropDown = new ToolWindowDropDownMenu();
             intervals.Enabled = true;
             foreach (int interval in AppConfig.Intervals)
             {
@@ -114,6 +117,7 @@ namespace NetPulse
                 }));
             }
             ToolStripMenuItem activeIntervals = Item(menu.Items, "展开详情间隔", null);
+            activeIntervals.DropDown = new ToolWindowDropDownMenu();
             activeIntervals.Enabled = true;
             foreach (int interval in AppConfig.ActiveIntervals)
             {
@@ -129,6 +133,7 @@ namespace NetPulse
             Item(menu.Items, "设置与外观…", () => OpenSettings(trayAnchor));
             Item(menu.Items, "退出", ExitThread);
             menu.Opening += delegate { UpdateMenu(); };
+            menu.Closed += delegate { if (!exiting && !cleaning && orb != null) orb.EnsureAboveTaskbar(true); };
             tray.Text = "NetPulse";
             tray.ContextMenuStrip = menu;
             tray.MouseDown += delegate { trayAnchor = Cursor.Position; };
@@ -298,7 +303,7 @@ namespace NetPulse
             if (config.OrbEnabled && orb == null)
             {
                 orb = new FloatingOrbForm(config, (rect, side) => ToggleDetail(rect, side, false),
-                    point => { trayAnchor = point; menu.Show(point); }, SaveOrbPosition, sessionLocked);
+                    ShowContextMenu, SaveOrbPosition, sessionLocked);
                 if (IsDetailActive()) orb.SetPinnedOpen(true);
                 lastOrbLevel = null;
                 lastOrbLatency = null;
@@ -420,17 +425,26 @@ namespace NetPulse
                 RequestProbe(true);
         }
 
+        private void ShowContextMenu(Point point)
+        {
+            if (cleaning || exiting || sessionLocked) return;
+            trayAnchor = point;
+            if (detail != null && !detail.IsDisposed && detail.Visible) detail.HideImmediately();
+            if (menuHost.Handle != IntPtr.Zero) SetForegroundWindow(menuHost.Handle);
+            menu.Show(point);
+        }
+
         private void OpenSettings(Point point, string tab = null)
         {
             if (cleaning || exiting || sessionLocked) return;
-            if (detail != null && !detail.IsDisposed && detail.Visible) detail.Dismiss();
             ReadStartup();
-            if (panel == null)
+            if (panel == null || panel.IsDisposed)
                 panel = new WebPanelForm(uiDir, store.WebViewDataDir, OnMessage, delegate(WebPanelForm closed)
                 {
                     if (panel == closed) panel = null;
                 });
             panel.Open(point, config, tab);
+            if (detail != null && !detail.IsDisposed && detail.Visible) detail.HideImmediately();
             SendState(panel);
             if (!paused && (snapshot == null || (DateTime.UtcNow - lastProbeCompletedUtc).TotalSeconds >= 5))
                 RequestProbe(true);
@@ -791,7 +805,7 @@ namespace NetPulse
 
         private void SendState(WebPanelForm view)
         {
-            if (view == null || !view.Ready || (!view.Visible && !view.PendingReveal)) return;
+            if (view == null || !view.Ready || !view.Visible) return;
             view.Post(new
             {
                 type = "state", mode = view.Mode, config, revision,
@@ -1216,13 +1230,58 @@ namespace NetPulse
                 if (orb != null) orb.Dispose();
                 tray.Dispose();
                 menu.Dispose();
+                menuHost.DestroyHandle();
                 if (trayIcon != null) trayIcon.Dispose();
                 dispatcher.Dispose();
             }
             base.Dispose(disposing);
         }
 
+        private sealed class ToolWindowContextMenu : ContextMenuStrip
+        {
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    CreateParams cp = base.CreateParams;
+                    cp.ExStyle = (cp.ExStyle | DesktopUi.ToolWindow) & ~0x00040000;
+                    return cp;
+                }
+            }
+        }
+
+        private sealed class ToolWindowDropDownMenu : ToolStripDropDownMenu
+        {
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    CreateParams cp = base.CreateParams;
+                    cp.ExStyle = (cp.ExStyle | DesktopUi.ToolWindow) & ~0x00040000;
+                    return cp;
+                }
+            }
+        }
+
+        private sealed class HiddenMenuHost : NativeWindow
+        {
+            internal HiddenMenuHost()
+            {
+                var cp = new CreateParams
+                {
+                    Caption = "",
+                    Style = unchecked((int)0x80000000),
+                    ExStyle = DesktopUi.ToolWindow
+                };
+                CreateHandle(cp);
+            }
+        }
+
         [DllImport("user32.dll")]
         private static extern bool DestroyIcon(IntPtr icon);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr window);
     }
 }
