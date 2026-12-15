@@ -129,7 +129,6 @@ namespace NetPulse
 
         private readonly Action onRefresh;
         private readonly Action onTogglePause;
-        private readonly Action onToggleSaver;
         private readonly Action onOpenSettings;
         private readonly Func<ProbeTarget, byte[]> loadIconBytes;
         private readonly Action<bool> onVisibilityChanged;
@@ -201,10 +200,8 @@ namespace NetPulse
             internal readonly TextCrossfade DirectGroupCount = new TextCrossfade();
             internal readonly TextCrossfade RefreshLabel = new TextCrossfade();
             internal readonly TextCrossfade PauseLabel = new TextCrossfade();
-            internal readonly TextCrossfade SaverLabel = new TextCrossfade();
             internal readonly TextCrossfade EgressName = new TextCrossfade();
             internal readonly MotionValue RefreshEnabled = new MotionValue();
-            internal readonly MotionValue SaverActive = new MotionValue();
             internal readonly MotionValue EgressAlpha = new MotionValue();
             internal string EgressCode = "";
             internal int ProxyCount, DirectCount;
@@ -218,8 +215,8 @@ namespace NetPulse
                 {
                     if (HeroStatus.Running || HeroTime.Running || HeroTitle.Running || HeroDetail.Running ||
                         ProxyGroupCount.Running || DirectGroupCount.Running ||
-                        RefreshLabel.Running || PauseLabel.Running || SaverLabel.Running || EgressName.Running ||
-                        RefreshEnabled.Running || SaverActive.Running || EgressAlpha.Running)
+                        RefreshLabel.Running || PauseLabel.Running || EgressName.Running ||
+                        RefreshEnabled.Running || EgressAlpha.Running)
                         return true;
                     foreach (RowMotion row in Rows.Values)
                         if (row.Running) return true;
@@ -237,10 +234,8 @@ namespace NetPulse
                 DirectGroupCount.Advance(dt);
                 RefreshLabel.Advance(dt);
                 PauseLabel.Advance(dt);
-                SaverLabel.Advance(dt);
                 EgressName.Advance(dt);
                 RefreshEnabled.Advance(dt);
-                SaverActive.Advance(dt);
                 EgressAlpha.Advance(dt);
                 foreach (RowMotion row in Rows.Values) row.Advance(dt);
             }
@@ -290,16 +285,13 @@ namespace NetPulse
 
                 RefreshLabel.Set(allowRefresh ? "立即检测" : live ? "实时检测中" : "检测中…", snapInit, 0.16);
                 PauseLabel.Set(isPaused ? "恢复" : "暂停", snapInit, 0.16);
-                SaverLabel.Set(cfg.DataSaverMode ? "省流中" : "省流", snapInit, 0.16);
                 if (snapInit)
                 {
                     RefreshEnabled.Snap(allowRefresh ? 1 : 0);
-                    SaverActive.Snap(cfg.DataSaverMode ? 1 : 0);
                 }
                 else
                 {
                     RefreshEnabled.To(allowRefresh ? 1 : 0, 0.16);
-                    SaverActive.To(cfg.DataSaverMode ? 1 : 0, 0.18);
                 }
 
                 List<ProbeTarget> proxyTargets, directTargets;
@@ -475,18 +467,16 @@ namespace NetPulse
         internal DetailPopupForm(
             Action refresh,
             Action togglePause,
-            Action toggleSaver,
             Action openSettings,
             Func<ProbeTarget, byte[]> iconLoader,
             Action<bool> visibilityChanged)
-            : this(refresh, togglePause, toggleSaver, openSettings, iconLoader, visibilityChanged, null, null, null)
+            : this(refresh, togglePause, openSettings, iconLoader, visibilityChanged, null, null, null)
         {
         }
 
         internal DetailPopupForm(
             Action refresh,
             Action togglePause,
-            Action toggleSaver,
             Action openSettings,
             Func<ProbeTarget, byte[]> iconLoader,
             Action<bool> visibilityChanged,
@@ -496,7 +486,6 @@ namespace NetPulse
         {
             onRefresh = refresh;
             onTogglePause = togglePause;
-            onToggleSaver = toggleSaver;
             onOpenSettings = openSettings;
             loadIconBytes = iconLoader;
             onVisibilityChanged = visibilityChanged;
@@ -1532,7 +1521,6 @@ namespace NetPulse
                     if (canRefresh) onRefresh();
                     break;
                 case "pause": onTogglePause(); break;
-                case "saver": onToggleSaver(); break;
             }
         }
 
@@ -1798,9 +1786,10 @@ namespace NetPulse
                 using (var fDiv = new Pen(Color.FromArgb(dark ? 36 : 45, text), 0.8f))
                     g.DrawLine(fDiv, 12f, footerY, widthDip - 12f, footerY);
                 float by = footerY + 10f;
-                var refRect = new RectangleF(12f, by, 134f, 32f);
-                var pauseRect = new RectangleF(154f, by, 94f, 32f);
-                var saverRect = new RectangleF(256f, by, 94f, 32f);
+                float buttonWidth = widthDip - 24f - 8f;
+                float primaryWidth = (float)Math.Round(buttonWidth * 0.612f);
+                var refRect = new RectangleF(12f, by, primaryWidth, 32f);
+                var pauseRect = new RectangleF(refRect.Right + 8f, by, buttonWidth - primaryWidth, 32f);
 
                 DrawPillButton(g, refRect, motion.RefreshLabel, (float)motion.RefreshEnabled.Value, true,
                     feedback.Hover("refresh"), feedback.Press("refresh"),
@@ -1808,15 +1797,11 @@ namespace NetPulse
                 DrawPillButton(g, pauseRect, motion.PauseLabel, 0f, false,
                     feedback.Hover("pause"), feedback.Press("pause"),
                     dark, accent, text, f.Small, f.Center);
-                DrawPillButton(g, saverRect, motion.SaverLabel, (float)motion.SaverActive.Value, false,
-                    feedback.Hover("saver"), feedback.Press("saver"),
-                    dark, accent, text, f.Small, f.Center);
 
                 if (p0Interactive)
                 {
                     hits.Add(new HitRegion { Key = "refresh", DipBounds = refRect, Enabled = canRefresh });
                     hits.Add(new HitRegion { Key = "pause", DipBounds = pauseRect, Enabled = true });
-                    hits.Add(new HitRegion { Key = "saver", DipBounds = saverRect, Enabled = true });
                 }
                 g.Restore(p0State);
                 }
@@ -1909,7 +1894,6 @@ namespace NetPulse
         private static string RouteAndAge(TargetProbeResult result)
         {
             string route = TargetProbeResult.RouteLabel(result.Route);
-            if (result.FromCache) return route + " · 抽检缓存";
             DateTime checkedAt;
             if (!DateTime.TryParse(result.CheckedAtUtcIso, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out checkedAt))
                 return route;
@@ -2056,11 +2040,6 @@ namespace NetPulse
             bool slow = ok && res.LatencyMs >= slowCap;
             string level = !hasResult ? "idle" : !ok ? "error" : slow ? "warning" : "healthy";
             Color tone = rowMotion != null ? rowMotion.RowStatus.ToneColor : DesktopUi.Tone(level);
-            if (hasResult && res.FromCache)
-            {
-                text = DesktopUi.Blend(text, muted, 0.32);
-                tone = DesktopUi.Blend(tone, muted, 0.24);
-            }
             Color latColor = LatencyColor(level, tone, text, muted);
             if (rowMotion != null && rowMotion.RowStatus.Running)
             {

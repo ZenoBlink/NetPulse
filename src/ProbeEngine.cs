@@ -25,8 +25,6 @@ namespace NetPulse
         private readonly Dictionary<string, TargetProbeResult> latest = new Dictionary<string, TargetProbeResult>();
         private readonly Queue<ProbeSample> primaryHistory = new Queue<ProbeSample>();
         private readonly object freshnessGate = new object();
-        private bool lastHealthy;
-        private DateTime lastFullRoundUtc = DateTime.MinValue;
         private string lastNodeName;
         private string lastNodeEndpoint;
         private string lastEgressCode;
@@ -44,17 +42,6 @@ namespace NetPulse
             this.detector = detector;
         }
 
-        internal void MarkStale()
-        {
-            lock (freshnessGate)
-            {
-                lastHealthy = false;
-                lastFullRoundUtc = DateTime.MinValue;
-                lastEgressAttemptUtc = DateTime.MinValue;
-                lastEgressOk = false;
-            }
-        }
-
         internal void InvalidateEgress()
         {
             lock (freshnessGate)
@@ -64,28 +51,27 @@ namespace NetPulse
             }
         }
 
-        internal Task<ProbeSnapshot> RunAsync(AppConfig config, bool allowSaver, CancellationToken token)
+        internal Task<ProbeSnapshot> RunAsync(AppConfig config, CancellationToken token)
         {
-            return RunAsync(config, allowSaver, token, null);
+            return RunAsync(config, token, null);
         }
 
-        internal async Task<ProbeSnapshot> RunAsync(AppConfig config, bool allowSaver, CancellationToken token,
+        internal async Task<ProbeSnapshot> RunAsync(AppConfig config, CancellationToken token,
             Action<ProbeSnapshot> onProgress)
         {
             using (var egressCts = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                return await RunCoreAsync(config, allowSaver, token, egressCts, onProgress).ConfigureAwait(false);
+                return await RunCoreAsync(config, token, egressCts, onProgress).ConfigureAwait(false);
             }
         }
 
-        private async Task<ProbeSnapshot> RunCoreAsync(AppConfig config, bool allowSaver, CancellationToken token,
+        private async Task<ProbeSnapshot> RunCoreAsync(AppConfig config, CancellationToken token,
             CancellationTokenSource egressCts, Action<ProbeSnapshot> onProgress)
         {
             var targets = config.Targets.Where(target => target.Enabled).ToList();
             var includedIds = new HashSet<string>(targets.Where(target => target.IncludeInOverall)
                 .Select(target => target.Id), StringComparer.Ordinal);
             var overallTargets = includedIds.Count == 0 ? targets : targets.Where(target => includedIds.Contains(target.Id)).ToList();
-            var sentinels = targets.Where(target => target.Id == "google" || target.Id == "baidu").ToList();
             bool available = NetworkInterface.GetIsNetworkAvailable();
             ProxyInspection inspection = await detector.InspectAsync(config, true, token).ConfigureAwait(false);
             bool wantEgress = config.DetectProxyRegion && available && config.ProxyMode != "direct" &&
@@ -109,21 +95,12 @@ namespace NetPulse
                 }
             }
             Task<EgressInfo> egressTask = wantEgress && !egressCacheValid ? QueryEgressRegionAsync(inspection, egressCts.Token) : null;
-            bool saver;
-            lock (freshnessGate)
-            {
-                saver = allowSaver && config.DataSaverMode && lastHealthy && sentinels.Count == 2 && available &&
-                    (includedIds.Count == 0 || sentinels.Any(target => includedIds.Contains(target.Id))) &&
-                    (DateTime.UtcNow - lastFullRoundUtc).TotalMinutes < 5;
-            }
-
             ProbeTarget primary = overallTargets.OrderBy(target => target.Id != "google").ThenBy(target => target.Channel != "proxy")
                 .FirstOrDefault();
             var progressGate = new object();
             long progressSeq = 0;
-            bool roundSaver = saver;
             var roundResults = new Dictionary<string, TargetProbeResult>(StringComparer.Ordinal);
-            var pendingIds = new HashSet<string>((saver ? sentinels : targets).Select(target => target.Id), StringComparer.Ordinal);
+            var pendingIds = new HashSet<string>(targets.Select(target => target.Id), StringComparer.Ordinal);
             Action<TargetProbeResult> emitProgress = null;
             if (onProgress != null)
             {
@@ -143,7 +120,7 @@ namespace NetPulse
                             ProbeTarget t = targets[i];
                             TargetProbeResult r;
                             if (roundResults.TryGetValue(t.Id, out r)) mergedResults.Add(r);
-                            else if (latest.TryGetValue(t.Id, out r)) mergedResults.Add(roundSaver ? r.CachedCopy() : r);
+                            else if (latest.TryGetValue(t.Id, out r)) mergedResults.Add(r);
 
                             Queue<ProbeSample> q;
                             bool hasQ = history.TryGetValue(t.Id, out q);
@@ -193,7 +170,6 @@ namespace NetPulse
                         {
                             ProgressSequence = ++progressSeq,
                             CheckedAtUtcIso = lastCheckedAtUtcIso,
-                            DataSaverRound = roundSaver,
                             NetworkAvailable = available,
                             Proxy = CloneProxyForProgress(inspection.Status),
                             Diagnosis = diag,
@@ -212,35 +188,7 @@ namespace NetPulse
             List<TargetProbeResult> results;
             using (var slots = new SemaphoreSlim(12))
             {
-                if (!saver)
-                    results = (await Task.WhenAll(StartProbes(targets, inspection, slots, emitProgress, token)).ConfigureAwait(false)).ToList();
-                else
-                {
-                    Task<TargetProbeResult>[] work = StartProbes(sentinels, inspection, slots, emitProgress, token).ToArray();
-                    List<ProbeTarget> others = targets.Except(sentinels).ToList();
-                    Task<TargetProbeResult> first = await Task.WhenAny(work).ConfigureAwait(false);
-                    if (first.Status == TaskStatus.RanToCompletion && NeedsFullRound(first.Result, config.SlowLatencyMs))
-                    {
-                        saver = false;
-                        lock (progressGate)
-                        {
-                            roundSaver = false;
-                            foreach (ProbeTarget target in others) pendingIds.Add(target.Id);
-                        }
-                        work = work.Concat(StartProbes(others, inspection, slots, emitProgress, token)).ToArray();
-                    }
-                    results = (await Task.WhenAll(work).ConfigureAwait(false)).ToList();
-                    if (saver && results.Any(result => NeedsFullRound(result, config.SlowLatencyMs)))
-                    {
-                        saver = false;
-                        lock (progressGate)
-                        {
-                            roundSaver = false;
-                            foreach (ProbeTarget target in others) pendingIds.Add(target.Id);
-                        }
-                        results.AddRange(await Task.WhenAll(StartProbes(others, inspection, slots, emitProgress, token)).ConfigureAwait(false));
-                    }
-                }
+                results = (await Task.WhenAll(StartProbes(targets, inspection, slots, emitProgress, token)).ConfigureAwait(false)).ToList();
             }
 
             bool hasProxyTargets = targets.Any(target => !string.Equals(target.Channel, "direct", StringComparison.OrdinalIgnoreCase));
@@ -260,7 +208,7 @@ namespace NetPulse
                 }
             }
 
-            Task<string> node = detector.GetNodeAsync(inspection, config, !saver, token);
+            Task<string> node = detector.GetNodeAsync(inspection, config, token);
             long extraProxyBytes = 0;
             inspection.Status.NodeName = await node.ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -339,22 +287,14 @@ namespace NetPulse
             }
             TargetProbeResult primaryResult = primary == null ? null : results.Find(result => result.Id == primary.Id);
             if (primaryResult != null) AddSample(primaryHistory, primaryResult);
-            else if (saver && primary != null) latest.TryGetValue(primary.Id, out primaryResult);
-            var rows = targets.Where(target => latest.ContainsKey(target.Id))
-                .Select(target => saver && !sentinels.Contains(target) ? latest[target.Id].CachedCopy() : latest[target.Id]).ToList();
-            DiagnosisResult diagnosis = Diagnose(rows, inspection.Status, available, config.SlowLatencyMs, saver, includedIds);
-            lock (freshnessGate)
-            {
-                token.ThrowIfCancellationRequested();
-                lastHealthy = diagnosis.Level == "healthy";
-                if (!saver) lastFullRoundUtc = DateTime.UtcNow;
-            }
+            token.ThrowIfCancellationRequested();
+            DiagnosisResult diagnosis = Diagnose(results, inspection.Status, available, config.SlowLatencyMs, includedIds);
             lastDiagnosis = diagnosis;
             return new ProbeSnapshot
             {
                 CheckedAtUtcIso = checkedAt,
-                DataSaverRound = saver, NetworkAvailable = available, Proxy = inspection.Status, Diagnosis = diagnosis,
-                Results = rows,
+                NetworkAvailable = available, Proxy = inspection.Status, Diagnosis = diagnosis,
+                Results = results,
                 History = targets.Where(target => history.ContainsKey(target.Id))
                     .ToDictionary(target => target.Id, target => history[target.Id].ToArray()),
                 PrimaryHistory = primaryHistory.ToArray(),
@@ -431,11 +371,6 @@ namespace NetPulse
             samples.Enqueue(new ProbeSample { Success = result.Success, LatencyMs = result.Success ? (int?)result.LatencyMs : null });
         }
 
-        private static bool NeedsFullRound(TargetProbeResult result, int slowLatency)
-        {
-            return !result.Success || result.LatencyMs >= slowLatency;
-        }
-
         private static IEnumerable<Task<TargetProbeResult>> StartProbes(IEnumerable<ProbeTarget> targets,
             ProxyInspection inspection, SemaphoreSlim slots, Action<TargetProbeResult> onCompleted, CancellationToken token)
         {
@@ -459,7 +394,7 @@ namespace NetPulse
         private static async Task<TargetProbeResult> ProbeAsync(ProbeTarget target, ProxyInspection inspection,
             ProxyRoute forcedRoute, int timeout, CancellationToken token)
         {
-            var result = new TargetProbeResult { Id = target.Id, Name = target.Name, Channel = target.Channel, Route = target.Channel };
+            var result = new TargetProbeResult { Id = target.Id, Name = target.Name, Channel = target.Channel, Route = target.Channel, FailureStage = "route" };
             var clock = Stopwatch.StartNew();
             using (var budget = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
@@ -479,6 +414,7 @@ namespace NetPulse
                     using (OutboundResponse response = await OutboundHttp.OpenAsync(uri, target.Method, route, budget.Token, result).ConfigureAwait(false))
                     {
                         result.HttpStatus = response.StatusCode;
+                        result.FailureStage = "";
                         result.Success = target.Accepts(response.StatusCode);
                         if (!result.Success) result.ErrorCode = "http";
                     }
@@ -486,7 +422,7 @@ namespace NetPulse
                 catch (Exception ex)
                 {
                     token.ThrowIfCancellationRequested();
-                    result.ErrorCode = budget.IsCancellationRequested ? "timeout" : TransportError(ex, result.Route);
+                    result.ErrorCode = budget.IsCancellationRequested ? "timeout" : TransportError(ex, result);
                 }
             }
             result.Error = ErrorText(result.ErrorCode);
@@ -629,7 +565,7 @@ namespace NetPulse
             catch (InvalidOperationException) { return new EgressInfo(); }
         }
 
-        private static string TransportError(Exception ex, string route)
+        private static string TransportError(Exception ex, TargetProbeResult result)
         {
             var transport = ex as ProbeTransportException;
             if (transport != null) return transport.Code;
@@ -641,11 +577,13 @@ namespace NetPulse
                 if (web.Status == WebExceptionStatus.NameResolutionFailure) return "dns";
                 return "network";
             }
-            bool proxied = route != "direct" && route != "bypass";
+            bool proxied = result.Route == "http" || result.Route == "https" || result.Route == "socks5";
             var socket = ex as SocketException ?? ex.InnerException as SocketException;
             if (socket != null)
             {
-                if (proxied && socket.SocketErrorCode == SocketError.ConnectionRefused) return "noListener";
+                if (proxied && result.FailureStage == "proxy_connect" &&
+                    socket.SocketErrorCode == SocketError.ConnectionRefused && result.IsLocalProxy)
+                    return "noListener";
                 if (socket.SocketErrorCode == SocketError.HostNotFound || socket.SocketErrorCode == SocketError.NoData) return "dns";
                 return proxied ? "proxy" : "network";
             }
@@ -667,6 +605,7 @@ namespace NetPulse
                 case "timeout": return "等待响应超时";
                 case "tls": return "TLS 握手或证书校验失败";
                 case "proxyAuth": return "代理要求身份验证";
+                case "proxyPolicy": return "代理拒绝建立隧道";
                 case "proxy": return "代理未能建立连接";
                 case "dns": return "无法解析主机名";
                 case "network": return "无法建立连接";
@@ -674,27 +613,14 @@ namespace NetPulse
             }
         }
 
-        internal static DiagnosisResult Diagnose(IList<TargetProbeResult> results, ProxyStatusInfo proxy, bool available, int slowMs)
-        {
-            return Diagnose(results, proxy, available, slowMs, results.Any(result => result.FromCache));
-        }
-
         internal static DiagnosisResult Diagnose(IList<TargetProbeResult> results, ProxyStatusInfo proxy, bool available, int slowMs,
-            bool saverRound)
-        {
-            return Diagnose(results, proxy, available, slowMs, saverRound, null);
-        }
-
-        internal static DiagnosisResult Diagnose(IList<TargetProbeResult> results, ProxyStatusInfo proxy, bool available, int slowMs,
-            bool saverRound, HashSet<string> includedIds = null)
+            HashSet<string> includedIds = null)
         {
             if (includedIds != null && includedIds.Count > 0)
             {
                 var included = results.Where(r => includedIds.Contains(r.Id)).ToList();
                 if (included.Count > 0) results = included;
             }
-            bool hasCached = results.Any(result => result.FromCache);
-            if (hasCached) results = results.Where(result => !result.FromCache).ToList();
             if (results.Count == 0)
                 return DiagnosisResult.Create("empty", "idle", "暂无检测站点", "可在站点设置中开启探测。");
 
@@ -726,14 +652,21 @@ namespace NetPulse
             }
             if (badProxy.Any(result => result.ErrorCode == "noListener"))
             {
-                string address = proxy.PrimaryEndpoint;
-                return DiagnosisResult.Create("noListener", "error", "代理端口未监听",
-                    string.IsNullOrEmpty(address) ? "检测到代理连接被拒绝。" : address + " 无法建立连接。", true);
+                return DiagnosisResult.Create("noListener", "error", "本地代理入口异常",
+                    "未检测到对应的本地监听，或连接被拒绝。", true);
             }
             if (badProxy.Any(result => result.ErrorCode == "tls") &&
                 (badProxy.Count == proxied.Count || badProxy.Count(result => result.ErrorCode == "tls") >= 2))
-                return DiagnosisResult.Create("tls", "error", "代理节点 TLS 握手失败",
-                    "代理站点的 TLS 握手或证书校验未通过。", true);
+            {
+                if (badProxy.Where(r => r.ErrorCode == "tls").All(r => r.FailureStage == "proxy_tls"))
+                    return DiagnosisResult.Create("tls", "error", "HTTPS 代理 TLS 握手失败",
+                        "与 HTTPS 代理入口的 TLS 握手或证书校验未通过。", true);
+                return DiagnosisResult.Create("tls", "error", "代理请求 TLS 握手失败",
+                    "代理请求期间的 TLS 握手或证书校验未通过。", true);
+            }
+            if (badProxy.Count > 0 && badProxy.All(result => result.ErrorCode == "proxyPolicy"))
+                return DiagnosisResult.Create("proxyPolicy", "error", "代理拒绝建立隧道",
+                    "代理返回了拒绝响应，请检查访问策略或代理协议。", true);
             if (badProxy.Any(result => result.ErrorCode == "proxyAuth") ||
                 (proxied.Count > 0 && badProxy.Count == proxied.Count && badProxy.Any(result => result.ErrorCode != "http")))
                 return DiagnosisResult.Create("proxy", "error", "代理通道异常",
@@ -748,8 +681,6 @@ namespace NetPulse
             if (slow > 0)
                 return DiagnosisResult.Create("slow", "warning", "网络延迟偏高",
                     string.Format(CultureInfo.InvariantCulture, "本轮 {0} 个站点延迟达到 {1} ms。", slow, slowMs));
-            if (saverRound && hasCached)
-                return DiagnosisResult.Create("healthy", "healthy", "抽检站点正常", "省流抽检通过，其余站点保留最近一次结果。");
             if (proxy.Mode == "direct" || results.All(result => result.Channel == "direct"))
                 return DiagnosisResult.Create("healthy", "healthy", "直连网络正常", "本轮直连站点均收到预期响应。");
             if (results.Where(result => result.Channel == "proxy").All(result => result.Route == "bypass"))
@@ -1060,6 +991,9 @@ namespace NetPulse
         internal static async Task<OutboundResponse> OpenAsync(Uri uri, string method, ProxyRoute route, CancellationToken token,
             TargetProbeResult timing = null)
         {
+            if (timing != null)
+                timing.FailureStage = route.Endpoint != null ? "proxy_connect" :
+                    route.ErrorCode != null ? "route" : "direct_request";
             token.ThrowIfCancellationRequested();
             if (route.ErrorCode != null) throw new ProbeTransportException(route.ErrorCode);
             if (route.Endpoint == null) return await OpenWebRequestAsync(uri, method, token, timing).ConfigureAwait(false);
@@ -1135,9 +1069,14 @@ namespace NetPulse
                 string authority = ProxyEndpoint.Authority(uri.IdnHost, uri.Port);
                 bool secure = uri.Scheme == "https";
                 BufferedProtocolReader reader = null;
-                if (proxy.Scheme == "https") stream = await TlsAsync(stream, proxy.Host, token).ConfigureAwait(false);
+                if (proxy.Scheme == "https")
+                {
+                    if (timing != null) timing.FailureStage = "proxy_tls";
+                    stream = await TlsAsync(stream, proxy.Host, token).ConfigureAwait(false);
+                }
                 if (proxy.Scheme == "socks5" || secure)
                 {
+                    if (timing != null) timing.FailureStage = "proxy_handshake";
                     stage.Restart();
                     try
                     {
@@ -1154,18 +1093,21 @@ namespace NetPulse
                             reader = new BufferedProtocolReader(stream);
                             int connected = await ReadHeadersAsync(reader, ignored, token).ConfigureAwait(false);
                             if (connected < 200 || connected >= 300)
-                                throw new ProbeTransportException(connected == 407 ? "proxyAuth" : "proxy");
+                                throw new ProbeTransportException(connected == 407 ? "proxyAuth" :
+                                    connected >= 300 && connected < 500 ? "proxyPolicy" : "proxy");
                         }
                     }
                     finally { if (timing != null) timing.TunnelMs = (int)stage.ElapsedMilliseconds; }
                 }
                 if (secure)
                 {
+                    if (timing != null) timing.FailureStage = "target_tls";
                     stage.Restart();
                     try { stream = await TlsAsync(reader.DetachUnreadStream(), uri.IdnHost.Trim('[', ']'), token).ConfigureAwait(false); }
                     finally { if (timing != null) timing.TlsMs = (int)stage.ElapsedMilliseconds; }
                     reader = null;
                 }
+                if (timing != null) timing.FailureStage = "response";
                 string requestTarget = secure || proxy.Scheme == "socks5" ? uri.PathAndQuery :
                     uri.GetComponents(UriComponents.HttpRequestUrl, UriFormat.UriEscaped);
                 var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1218,7 +1160,8 @@ namespace NetPulse
             {
                 tls.Dispose();
                 token.ThrowIfCancellationRequested();
-                if (!(ex is IOException || ex is AuthenticationException)) throw;
+                // Schannel may surface credential negotiation failures directly as Win32Exception.
+                if (!(ex is IOException || ex is AuthenticationException || ex is System.ComponentModel.Win32Exception)) throw;
                 throw new ProbeTransportException("tls", ex);
             }
         }
@@ -1262,6 +1205,7 @@ namespace NetPulse
             request[request.Length - 1] = (byte)port;
             await stream.WriteAsync(request, 0, request.Length, token).ConfigureAwait(false);
             byte[] reply = await stream.ReadExactAsync(4, token).ConfigureAwait(false);
+            if (reply[0] == 5 && reply[1] == 2) throw new ProbeTransportException("proxyPolicy");
             if (reply[0] != 5 || reply[1] != 0 || reply[2] != 0) throw new ProbeTransportException("proxy");
             int tail;
             if (reply[3] == 1) tail = 4;

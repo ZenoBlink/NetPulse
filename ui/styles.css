@@ -408,6 +408,29 @@ button:disabled { opacity: .58; cursor: wait; }
 .event-item p { overflow-wrap: anywhere; }
 .event-item[data-level="error"] strong { color: var(--red); }
 .event-item[data-level="warning"] strong { color: var(--amber); }
+.incident-list { margin-top: 8px; max-height: 460px; overflow: auto; }
+.incident-row + .incident-row { border-top: 1px solid var(--line); }
+.incident-toggle {
+  display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 4px 10px;
+  width: 100%; padding: 8px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--ink); font-size: 12px; text-align: left; cursor: pointer;
+}
+.incident-toggle:hover, .incident-toggle[aria-expanded="true"] { background: var(--accent-soft); }
+.incident-toggle time, .incident-duration { color: var(--muted); }
+.incident-duration { text-align: right; }
+.incident-badge { padding: 1px 7px; border-radius: 9px; color: var(--muted); background: var(--subtle); }
+.incident-badge[data-state="Open"] { color: var(--red); }
+.incident-badge[data-state="Closed"] { color: var(--green); }
+.incident-badge[data-state="Recovering"] { color: var(--amber); }
+.incident-summary { grid-column: 1 / -1; font-weight: 600; overflow-wrap: anywhere; }
+.incident-summary::before { content: '▸ '; color: var(--accent-text); }
+.incident-toggle[aria-expanded="true"] .incident-summary::before { content: '▾ '; }
+.incident-report {
+  padding: 10px; margin: 4px 0 8px; max-height: 255px; overflow: auto; border-radius: 7px;
+  font: 12px/1.65 var(--font); background: var(--subtle); color: var(--ink);
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+.incident-row > .button { margin-bottom: 8px; }
 
 dialog {
   width: min(460px, calc(100% - 24px));

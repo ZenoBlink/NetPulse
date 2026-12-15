@@ -412,7 +412,7 @@ namespace NetPulse
             return endpoints;
         }
 
-        internal async Task<string> GetNodeAsync(ProxyInspection inspection, AppConfig config, bool refresh, CancellationToken token)
+        internal async Task<string> GetNodeAsync(ProxyInspection inspection, AppConfig config, CancellationToken token)
         {
             if (!config.DetectClientNodeName || inspection.Listeners == null || config.ProxyMode == "direct") return null;
             int? processId = inspection.Status.PrimaryProcessId;
@@ -425,7 +425,6 @@ namespace NetPulse
             if (controllers.Length == 0) return null;
             string key = processId.Value.ToString(CultureInfo.InvariantCulture) + "/" + processName;
             if (key == nodeCacheKey && DateTime.UtcNow < nextNodeLookup) return cachedNode;
-            if (!refresh) return null;
             nodeCacheKey = key;
             cachedNode = null;
             nextNodeLookup = DateTime.UtcNow.AddSeconds(60);
@@ -1001,6 +1000,63 @@ namespace NetPulse
 
         internal static HashSet<uint> ReadDefaultRouteInterfaces(out bool available)
         {
+            IPAddress ignored;
+            return ReadDefaultRoutes(out available, out ignored);
+        }
+
+        // Native MIB_IF_ROW2 (Windows x64). Only use InterfaceIndex and the hardware/filter flags.
+        [StructLayout(LayoutKind.Explicit, Size = 1352)]
+        private struct InterfaceRow
+        {
+            [FieldOffset(8)] public uint Index;
+            [FieldOffset(1152)] public byte Flags;
+        }
+
+        [DllImport("iphlpapi.dll")]
+        private static extern uint GetIfEntry2(ref InterfaceRow row);
+
+        private static bool GatewayCandidate(int routeCount, IPAddress gateway)
+        {
+            return routeCount == 1 && gateway != null && gateway.AddressFamily == AddressFamily.InterNetwork &&
+                gateway.GetAddressBytes()[0] > 0 && gateway.GetAddressBytes()[0] < 224 && !IPAddress.IsLoopback(gateway);
+        }
+
+        private static bool PhysicalAdapter(byte flags, string label)
+        {
+            return (flags & 3) == 1 && !ContainsAny(label, ExcludedKeywords) && !ContainsAny(label, DriverKeywords) &&
+                !ContainsAny(label, new[] { "virtual", "vpn", "tunnel", "tap-", "tun-" }) &&
+                !Regex.IsMatch(label, @"\b(tun|tap)\d*\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        internal static IPAddress SinglePhysicalGateway()
+        {
+            bool available;
+            IPAddress gateway;
+            HashSet<uint> routes = ReadDefaultRoutes(out available, out gateway);
+            if (!available || !GatewayCandidate(routes.Count, gateway)) return null;
+            var row = new InterfaceRow { Index = routes.First() };
+            if (GetIfEntry2(ref row) != 0) return null;
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up ||
+                    (nic.NetworkInterfaceType != NetworkInterfaceType.Ethernet &&
+                     nic.NetworkInterfaceType != NetworkInterfaceType.Wireless80211) ||
+                    !nic.Supports(NetworkInterfaceComponent.IPv4)) continue;
+                IPInterfaceProperties properties = nic.GetIPProperties();
+                IPv4InterfaceProperties ipv4 = properties.GetIPv4Properties();
+                if (ipv4 == null || ipv4.Index != row.Index) continue;
+                string label = nic.Name + " " + nic.Description;
+                if (!PhysicalAdapter(row.Flags, label)) return null;
+                IPAddress[] hops = properties.GatewayAddresses.Select(g => g.Address)
+                    .Where(ip => ip.AddressFamily == AddressFamily.InterNetwork).ToArray();
+                return hops.Length == 1 && gateway.Equals(hops[0]) ? gateway : null;
+            }
+            return null;
+        }
+
+        private static HashSet<uint> ReadDefaultRoutes(out bool available, out IPAddress gateway)
+        {
+            gateway = null;
             available = false;
             var result = new HashSet<uint>();
             const uint InsufficientBuffer = 122;
@@ -1021,6 +1077,7 @@ namespace NetPulse
                     if (count < 0 || count > (capacity - 4) / RowSize) return result;
                     var lowHalf = new HashSet<uint>();
                     var highHalf = new HashSet<uint>();
+                    int defaultCount = 0;
                     for (int i = 0; i < count; i++)
                     {
                         int row = 4 + i * RowSize;
@@ -1030,6 +1087,8 @@ namespace NetPulse
                         if (dest == 0 && mask == 0)
                         {
                             result.Add(ifIndex);
+                            defaultCount++;
+                            gateway = new IPAddress((long)(uint)Marshal.ReadInt32(buffer, row + 12));
                         }
                         else if (mask == halfMask)
                         {
@@ -1041,6 +1100,7 @@ namespace NetPulse
                     {
                         if (highHalf.Contains(idx)) result.Add(idx);
                     }
+                    if (defaultCount != 1 || lowHalf.Count != 0 || highHalf.Count != 0) gateway = null;
                     available = true;
                     return result;
                 }

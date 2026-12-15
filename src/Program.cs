@@ -71,7 +71,7 @@ namespace NetPulse
             {
                 var config = new AppConfig();
                 var engine = new ProbeEngine(new ProxyDetector());
-                ProbeSnapshot snapshot = engine.RunAsync(config, false, CancellationToken.None).GetAwaiter().GetResult();
+                ProbeSnapshot snapshot = engine.RunAsync(config, CancellationToken.None).GetAwaiter().GetResult();
                 ConfigStore.WriteTextAtomic(path, ConfigStore.Pretty(ConfigStore.Serializer().Serialize(new
                 {
                     GeneratedAtUtcIso = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),

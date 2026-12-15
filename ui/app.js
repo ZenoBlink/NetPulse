@@ -6,7 +6,7 @@
   const effects = window.NetPulseFx;
   const bridge = window.chrome?.webview;
   const root = document.documentElement;
-  const firstSites = new Set(['google', 'antigravity', 'chatgpt', 'claude', 'grok', 'baidu']);
+  const firstSites = new Set(['google', 'chatgpt', 'baidu']);
   const themes = [
     ['aurora', '极光'], ['liquid', '流体'], ['cyber', '赛博'], ['snow', '霜雪'], ['minimal', '极简']
   ];
@@ -36,6 +36,12 @@
   let noticeTimer;
   let deleteId;
   let eventItems = null;
+  let incidentItems = null;
+  let incidentWarning = '';
+  let expandedIncident = null;
+  let incidentReport = '';
+  let listSeq = 0;
+  let reportSeq = 0;
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -182,7 +188,10 @@
     $('settings-scroll').scrollTop = 0;
     renderSettings();
     if (focus) $('tab-' + id).focus();
-    if (id === 'logs') send('events');
+    if (id === 'logs') {
+      send('events');
+      refreshIncidents();
+    }
   }
 
   function buildTabs() {
@@ -462,7 +471,6 @@
       number('慢连接阈值（ms）', 'SlowLatencyMs', config.SlowLatencyMs, 100, 15000),
       number('唤醒宽限（秒）', 'WakeGraceSeconds', config.WakeGraceSeconds, 0, 120)
     ));
-    timing.append(switchField('省流模式', 'DataSaverMode', config.DataSaverMode, '连接正常时仅定时检查 Google 和 Baidu。'));
     const launch = card('开机行为');
     launch.append(switchField('开机后在托盘启动', 'AutoStart', config.AutoStart, '启动时直接显示托盘和已启用的悬浮窗。'));
     const warn = el('p', 'inline-warning', '任务管理器当前已禁用 NetPulse 自启动。');
@@ -657,7 +665,7 @@
     reset.addEventListener('click', () => send('resetOrb'));
     orb.append(switchField('显示悬浮窗', 'OrbEnabled', config.OrbEnabled));
     const placement = field('展示位置', 'OrbPlacement', config.OrbPlacement, {
-      items: [['floating', '桌面悬浮窗'], ['taskbar', '任务栏嵌入（托盘左侧）']]
+      items: [['taskbar', '任务栏嵌入（托盘左侧）'], ['floating', '桌面悬浮窗']]
     });
     const opacity = field('不透明度', 'OrbOpacity', config.OrbOpacity, { type: 'range', numeric: true, min: .2, max: 1, step: .01 });
     opacity.append(el('small', '', Math.round(config.OrbOpacity * 100) + '%'));
@@ -782,6 +790,66 @@
     }
   }
 
+  function refreshIncidents() {
+    if (hostVisible && activeTab === 'logs') send('incidentsList', { seq: ++listSeq });
+  }
+
+  function readExpanded() {
+    if (expandedIncident) send('incidentDetail', { id: expandedIncident, seq: ++reportSeq });
+  }
+
+  function duration(ms) {
+    const seconds = Math.floor(ms / 1000);
+    if (seconds < 1) return '< 1 秒';
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    return (hours ? hours + ' 小时 ' : '') + (minutes ? minutes + ' 分 ' : '') + seconds % 60 + ' 秒';
+  }
+
+  function renderIncidents() {
+    const list = $('incident-list');
+    if (!list) return;
+    const focused = document.activeElement?.dataset.incident;
+    const previousScroll = list.scrollTop;
+    list.replaceChildren();
+    if (incidentWarning) list.append(el('p', 'inline-warning', incidentWarning));
+    if (!incidentItems?.length) {
+      if (!incidentWarning) list.append(el('p', 'card-note', incidentItems ? '暂无故障记录。' : '正在读取故障记录…'));
+      return;
+    }
+    const labels = { Open: '持续中', Recovering: '恢复确认中', Closed: '已恢复', Interrupted: '观测中断' };
+    for (const item of incidentItems) {
+      const row = el('div', 'incident-row');
+      const expanded = expandedIncident === item.Id;
+      const toggle = button('', '', 'incident-toggle', () => {
+        expandedIncident = expanded ? null : item.Id;
+        incidentReport = '';
+        renderIncidents();
+        readExpanded();
+      });
+      toggle.dataset.incident = item.Id;
+      toggle.setAttribute('aria-expanded', String(expanded));
+      const badge = el('span', 'incident-badge', labels[item.State]);
+      badge.dataset.state = item.State;
+      const time = el('time', '', timestamp(item.StartedUtcIso, eventFormat));
+      time.dateTime = item.StartedUtcIso;
+      toggle.append(time, badge, el('span', 'incident-duration',
+        (item.State === 'Closed' ? '' : '已记录 ') + duration(item.DurationMs)),
+        el('span', 'incident-summary', item.suspicion));
+      row.append(toggle);
+      if (expanded) {
+        const detail = el('pre', 'incident-report', incidentReport || '正在读取报告…');
+        detail.id = 'incident-report';
+        detail.tabIndex = 0;
+        toggle.setAttribute('aria-controls', detail.id);
+        row.append(detail, button('复制报告', '', 'button quiet', () => send('incidentCopy', { id: item.Id })));
+      }
+      list.append(row);
+      if (focused === item.Id) toggle.focus({ preventScroll: true });
+    }
+    list.scrollTop = previousScroll;
+  }
+
   function logs() {
     const stack = el('div', 'pane-stack');
     const access = card('本地数据', state.portable ? '便携模式 · 配置与日志保存在程序目录下的 NetPulseData 文件夹。' : '配置、日志与站点图标存放在当前用户的数据目录。');
@@ -794,11 +862,15 @@
     );
     access.append(actions);
     if (state.configLoadFailed) access.append(el('p', 'inline-warning', '启动时未能载入现有配置，本次已使用默认设置。'));
+    const incidents = card('故障诊断记录', '自动记录持续或多站点传输异常。脱敏报告仅保存在本地，最多保留 30 天、100 条。');
+    const incidentList = el('div', 'incident-list');
+    incidentList.id = 'incident-list';
+    incidents.append(button('刷新记录', 'refresh', 'button quiet', refreshIncidents), incidentList);
     const events = card('事件日志');
     const eventList = el('ul', 'event-list');
     eventList.id = 'events-list';
     events.append(button('刷新日志', 'refresh', 'button quiet', () => send('events')), eventList);
-    stack.append(access, events);
+    stack.append(access, incidents, events);
     return stack;
   }
 
@@ -832,7 +904,10 @@
     activeForm = null;
     const pages = { general, sites, proxy, windows, appearance: styleSettings, logs };
     pane.replaceChildren(heading, pages[activeTab](config));
-    if (activeTab === 'logs') renderEvents();
+    if (activeTab === 'logs') {
+      renderEvents();
+      renderIncidents();
+    }
     if (focus) {
       const control = Array.from(pane.querySelectorAll('[data-focus-id]')).find(item => item.dataset.focusId === focus);
       if (control) control.focus({ preventScroll: true });
@@ -903,6 +978,7 @@
           flushActiveForm(false);
         } else {
           pruneStaleInFlight(1500);
+          refreshIncidents();
           if (hiddenRevisionMissed && inFlight.size === 0 && !(activeForm && (activeForm.hasPending() || activeForm.hasInvalid()))) {
             renderSettings();
           }
@@ -911,6 +987,20 @@
         syncVisibility();
         break;
       case 'icon': receiveIcon(message); break;
+      case 'incidentsChanged': refreshIncidents(); break;
+      case 'incidentsList':
+        if (message.seq !== listSeq) break;
+        incidentItems = message.items || [];
+        incidentWarning = message.error || message.unavailable ? '部分记录暂时无法读取或保存，请检查本地存储。' : '';
+        if (!incidentItems.some(item => item.Id === expandedIncident)) expandedIncident = null;
+        renderIncidents();
+        if (hostVisible && activeTab === 'logs') readExpanded();
+        break;
+      case 'incidentDetail':
+        if (message.seq !== reportSeq || (!message.error && message.id !== expandedIncident)) break;
+        incidentReport = message.error ? '记录不可用，请刷新列表。' : message.report;
+        if ($('incident-report')) put($('incident-report'), incidentReport);
+        break;
       case 'events':
         eventItems = message.events;
         renderEvents();

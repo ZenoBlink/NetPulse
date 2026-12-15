@@ -184,7 +184,7 @@ namespace NetPulse
             config.WakeGraceSeconds = Clamp(config.WakeGraceSeconds, 0, 120);
             config.ProxyMode = Choice(config.ProxyMode, "auto", "proxybridge", "system", "custom", "direct");
             config.CustomProxyUrl = SanitizedProxyUrl(config.CustomProxyUrl);
-            config.OrbPlacement = Choice(config.OrbPlacement, "floating", "taskbar");
+            config.OrbPlacement = Choice(config.OrbPlacement, "taskbar", "floating");
             config.OrbShape = Choice(config.OrbShape, "orb", "capsule");
             config.OrbOpacity = double.IsNaN(config.OrbOpacity) ? 0.92 : Math.Max(0.2, Math.Min(1, config.OrbOpacity));
             config.OrbAutoHideDelayMs = Clamp(config.OrbAutoHideDelayMs, 0, 10000);
@@ -341,6 +341,7 @@ namespace NetPulse
             {
                 if (IsRegularDirectory(DataDir))
                 {
+                    IncidentStore.Clean(DataDir);
                     File.Delete(configPath);
                     File.Delete(configPath + ".bak");
                     File.Delete(configPath + ".corrupt");

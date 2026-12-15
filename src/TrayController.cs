@@ -22,6 +22,9 @@ namespace NetPulse
     {
         private readonly ConfigStore store;
         private readonly HistoryStore history;
+        private readonly IncidentStore incidents;
+        private readonly IncidentTracker incidentTracker;
+        private bool incidentsStopped;
         private readonly AutoStartManager startup;
         private readonly ProxyDetector detector = new ProxyDetector();
         private readonly FaviconFetcher favicons;
@@ -36,7 +39,7 @@ namespace NetPulse
         private readonly Dictionary<int, ToolStripMenuItem> activeIntervalItems = new Dictionary<int, ToolStripMenuItem>();
         private readonly Dictionary<string, CancellationTokenSource> iconRequests = new Dictionary<string, CancellationTokenSource>();
         private readonly HashSet<Task<FaviconFetchResult>> iconTasks = new HashSet<Task<FaviconFetchResult>>();
-        private readonly ToolStripMenuItem statusItem, refreshItem, orbItem, pauseItem, saverItem;
+        private readonly ToolStripMenuItem statusItem, refreshItem, orbItem, pauseItem;
         private readonly ToolStripMenuItem floatingItem, taskbarItem;
         private readonly string uiDir;
         private readonly bool configLoadFailed;
@@ -58,9 +61,8 @@ namespace NetPulse
         private string iconKey, lastLoggedCode;
         private CancellationTokenSource running;
         private DateTime? outageStartedUtc;
-        private bool runningFull, queuedFull, paused, sessionLocked, cleaning;
+        private bool queuedProbe, paused, sessionLocked, cleaning;
         private int networkGeneration;
-        private bool pendingFullAfterGrace;
         private volatile bool exiting;
         private DateTime nextProbe, graceUntil, lastProbeCompletedUtc = DateTime.MinValue;
         private Point trayAnchor;
@@ -87,6 +89,16 @@ namespace NetPulse
             favicons = new FaviconFetcher(store, detector);
             trayAnchor = DesktopUi.TrayAnchor();
             GC.KeepAlive(dispatcher.Handle);
+            incidents = new IncidentStore(store.DataDir);
+            incidentTracker = new IncidentTracker(incidents.Save, Dispatch);
+            incidents.Changed += delegate
+            {
+                Dispatch(delegate
+                {
+                    if (panel != null && panel.Ready && panel.Visible)
+                        panel.Post(new { type = "incidentsChanged" });
+                });
+            };
 
             statusItem = Item(menu.Items, "", null);
             menu.Items.Add(new ToolStripSeparator());
@@ -128,7 +140,6 @@ namespace NetPulse
                     Change(next => next.ActiveIntervalSeconds = seconds, false);
                 }));
             }
-            saverItem = Item(menu.Items, "省流模式", ToggleSaver);
             menu.Items.Add(new ToolStripSeparator());
             Item(menu.Items, "设置与外观…", () => OpenSettings(trayAnchor));
             Item(menu.Items, "退出", ExitThread);
@@ -199,12 +210,11 @@ namespace NetPulse
         private void UpdateMenu()
         {
             statusItem.Text = (Diagnosis().Title + LatencyText()).Replace("&", "&&");
-            refreshItem.Enabled = running == null || !runningFull;
+            refreshItem.Enabled = running == null;
             orbItem.Checked = config.OrbEnabled;
             floatingItem.Checked = config.OrbPlacement == "floating";
             taskbarItem.Checked = config.OrbPlacement == "taskbar";
             pauseItem.Text = paused ? "恢复检测" : "暂停检测";
-            saverItem.Checked = config.DataSaverMode;
             foreach (KeyValuePair<int, ToolStripMenuItem> entry in intervalItems)
                 entry.Value.Checked = entry.Key == config.IntervalSeconds;
             foreach (KeyValuePair<int, ToolStripMenuItem> entry in activeIntervalItems)
@@ -275,7 +285,6 @@ namespace NetPulse
                     if (row.HttpStatus.HasValue) summary.Append(" · HTTP ").Append(row.HttpStatus.Value);
                     summary.Append(" · ").Append(TargetProbeResult.RouteLabel(row.Route))
                         .Append(" · ").Append(row.LatencyMs).Append(" ms");
-                    if (row.FromCache) summary.Append(" · 抽检缓存");
                     summary.AppendLine();
                 }
             }
@@ -325,7 +334,7 @@ namespace NetPulse
                 lastOrbLatency = latency;
             }
             if (detail != null && !detail.IsDisposed && detail.Visible)
-                detail.UpdateData(config, display, diagnosis, paused, running != null, running == null || !runningFull);
+                detail.UpdateData(config, display, diagnosis, paused, running != null, running == null);
             if (panel != null)
             {
                 panel.ApplyAppearance(config);
@@ -392,7 +401,6 @@ namespace NetPulse
                 detail = new DetailPopupForm(
                     ManualRefresh,
                     TogglePause,
-                    ToggleSaver,
                     () => OpenSettings(orb != null && orb.Visible ? orb.ScreenAnchor : trayAnchor),
                     favicons.CachedBytes,
                     isOpen =>
@@ -420,8 +428,8 @@ namespace NetPulse
                 detail.OnDeactivated = () => { if (orb != null) orb.EnsureAboveTaskbar(true); };
             }
             ProbeSnapshot display = DisplaySnapshot();
-            detail.Present(anchorRect, dockSide, config, display, Diagnosis(), paused, running != null, running == null || !runningFull);
-            if (!paused && DateTime.UtcNow >= graceUntil && (snapshot == null || snapshot.DataSaverRound))
+            detail.Present(anchorRect, dockSide, config, display, Diagnosis(), paused, running != null, running == null);
+            if (!paused && DateTime.UtcNow >= graceUntil && snapshot == null)
                 RequestProbe(true);
         }
 
@@ -496,7 +504,7 @@ namespace NetPulse
                 lastOrbLatency = partial.PrimaryLatencyMs;
             }
             if (detail != null && !detail.IsDisposed && detail.Visible)
-                detail.UpdateData(config, DisplaySnapshot(), curDiag, paused, true, !runningFull);
+                detail.UpdateData(config, DisplaySnapshot(), curDiag, paused, true, false);
         }
 
         private bool IsDetailActive()
@@ -520,22 +528,14 @@ namespace NetPulse
             if (!force && (paused || DateTime.UtcNow < graceUntil)) return;
             if (running != null)
             {
-                if (force && (!runningFull || running.IsCancellationRequested))
-                {
-                    queuedFull = true;
-                    if (!runningFull) CancelProbe();
-                }
+                if (force && running.IsCancellationRequested) queuedProbe = true;
                 return;
             }
             int roundGen = networkGeneration;
             Stopwatch roundSw = Stopwatch.StartNew();
             bool roundFailed = false;
-            runningFull = force || !config.DataSaverMode || (panel != null && panel.Visible) || (detail != null && !detail.IsDisposed && detail.Visible);
-            if (!force && pendingFullAfterGrace)
-            {
-                runningFull = true;
-                pendingFullAfterGrace = false;
-            }
+            bool observe = !paused && DateTime.UtcNow >= graceUntil && !networkDebounce.Enabled;
+            incidents.Maintain();
             var cancellation = new CancellationTokenSource();
             running = cancellation;
             try
@@ -546,7 +546,7 @@ namespace NetPulse
                     detail.UpdateData(config, DisplaySnapshot(), Diagnosis(), paused, true, false);
                 SendState(panel);
                 ArmScheduler();
-                ProbeSnapshot result = await worker.RunAsync(config, !runningFull, cancellation.Token, delegate(ProbeSnapshot partial)
+                ProbeSnapshot result = await worker.RunAsync(config, cancellation.Token, delegate(ProbeSnapshot partial)
                 {
                     lock (progressLock)
                     {
@@ -564,6 +564,9 @@ namespace NetPulse
                 progressSnapshot = null;
                 lastProbeCompletedUtc = DateTime.UtcNow;
                 DiagnosisResult diagnosis = result.Diagnosis;
+                if (observe && !paused && roundGen == networkGeneration && !networkDebounce.Enabled &&
+                    DateTime.UtcNow >= graceUntil)
+                    incidentTracker.Observe(result, config);
                 if (!paused) history.RecordProbe(result, DateTime.Now, config.SlowLatencyMs);
                 if (!paused && (lastLoggedCode != diagnosis.Code || outageStartedUtc.HasValue != diagnosis.IsFailure))
                 {
@@ -598,8 +601,8 @@ namespace NetPulse
                 cancellation.Dispose();
                 if (!exiting && !cleaning)
                 {
-                    bool again = queuedFull;
-                    queuedFull = false;
+                    bool again = queuedProbe;
+                    queuedProbe = false;
                     DateTime now = DateTime.UtcNow;
                     if (roundGen == networkGeneration)
                     {
@@ -640,33 +643,35 @@ namespace NetPulse
 
         private void OnPower(object sender, PowerModeChangedEventArgs args)
         {
-            if (args.Mode == PowerModes.Resume) Dispatch(BeginGrace);
+            if (args.Mode == PowerModes.Suspend) Dispatch(delegate { BeginGrace("sleep"); });
+            if (args.Mode == PowerModes.Resume) Dispatch(delegate { BeginGrace("resume"); });
         }
 
         private void OnNetwork(object sender, NetworkAvailabilityEventArgs args)
         {
-            Dispatch(BeginGrace);
+            Dispatch(delegate { BeginGrace("network"); });
         }
 
         private void OnAddressChanged(object sender, EventArgs args)
         {
             Dispatch(delegate
             {
+                incidentTracker.Interrupt("network");
                 networkDebounce.Stop();
                 networkDebounce.Start();
             });
         }
 
-        private void BeginGrace()
+        private void BeginGrace(string reason = "network")
         {
+            incidentTracker.Interrupt(reason);
             TunDetector.InvalidateCache();
             networkGeneration++;
-            pendingFullAfterGrace = true;
             graceUntil = DateTime.UtcNow.AddSeconds(config.WakeGraceSeconds);
             nextProbe = graceUntil;
-            queuedFull = false;
+            queuedProbe = false;
             CancelProbe();
-            if (engine != null) engine.MarkStale();
+            if (engine != null) engine.InvalidateEgress();
             ArmScheduler();
         }
 
@@ -704,9 +709,10 @@ namespace NetPulse
         private void TogglePause()
         {
             paused = !paused;
-            queuedFull = false;
+            queuedProbe = false;
             if (paused)
             {
+                incidentTracker.Interrupt("pause");
                 CancelProbe();
             }
             else if (DateTime.UtcNow >= graceUntil) RequestProbe(true);
@@ -728,11 +734,6 @@ namespace NetPulse
                 next.OrbPlacement = placement;
                 next.OrbEnabled = true;
             }, false);
-        }
-
-        private void ToggleSaver()
-        {
-            Change(next => next.DataSaverMode = !next.DataSaverMode, false);
         }
 
         private bool SaveOrbPosition(DisplayAnchor anchor)
@@ -783,6 +784,7 @@ namespace NetPulse
             revision++;
             if (invalidate)
             {
+                incidentTracker.Interrupt("config");
                 CancelProbe();
                 engine = new ProbeEngine(detector);
                 snapshot = null;
@@ -813,11 +815,11 @@ namespace NetPulse
                 type = "state", mode = view.Mode, config, revision,
                 snapshot = snapshot == null ? null : new
                 {
-                    snapshot.CheckedAtUtcIso, snapshot.DataSaverRound, snapshot.NetworkAvailable,
+                    snapshot.CheckedAtUtcIso, snapshot.NetworkAvailable,
                     snapshot.Proxy, snapshot.Diagnosis, snapshot.Results, snapshot.PrimaryLatencyMs
                 },
                 diagnosis = Diagnosis(snapshot), paused,
-                busy = running != null, canRefresh = running == null || !runningFull,
+                busy = running != null, canRefresh = running == null,
                 portable = store.Portable, startup = startupStatus, configLoadFailed, systemDark = DesktopUi.SystemUsesDark()
             });
         }
@@ -846,7 +848,6 @@ namespace NetPulse
                         return;
                     case "refresh": ManualRefresh(); return;
                     case "pause": TogglePause(); return;
-                    case "saver": ToggleSaver(); return;
                     case "orb": ToggleOrb(); return;
                     case "iconRequest": SendCachedIcon(view, ReadText(payload, "id", 64)); return;
                 }
@@ -863,6 +864,11 @@ namespace NetPulse
                     case "resetOrb":
                         if (Change(next => next.ResetOrbPosition(), false)) SendNotice(view, "悬浮窗位置已重置。", false);
                         break;
+                    case "incidentsList":
+                    case "incidentDetail":
+                    case "incidentCopy":
+                        ReadIncident(view, type, payload);
+                        break;
                     case "events": view.Post(new { type = "events", events = store.ReadEvents() }); break;
                     case "openData": OpenData(); break;
                     case "export": Export(view); break;
@@ -874,6 +880,43 @@ namespace NetPulse
             {
                 if (!IsLocalError(ex)) throw;
                 ReportActionError(ex, scope);
+            }
+        }
+
+        private async void ReadIncident(WebPanelForm view, string type, Dictionary<string, object> payload)
+        {
+            bool list = type == "incidentsList";
+            bool copy = type == "incidentCopy";
+            int seq = 0;
+            try
+            {
+                if (!copy) seq = ReadInt(payload, "seq");
+                string id = list ? null : ReadText(payload, "id", 32);
+                if (!list && !IncidentStore.ValidId(id)) throw new InvalidDataException("故障记录编号无效。");
+                await incidents.Ready;
+                if (exiting || cleaning || view != panel || !view.Ready || !view.Visible) return;
+                if (list)
+                {
+                    view.Post(new { type, seq, items = incidents.List(), unavailable = incidents.Unavailable });
+                    return;
+                }
+                IncidentRecord record = await Task.Run(() => incidents.Read(id));
+                if (exiting || cleaning || view != panel || !view.Ready || !view.Visible) return;
+                if (record == null) throw new InvalidDataException("故障记录已过期或不可读，请刷新列表。");
+                string report = IncidentReport.Format(record);
+                if (copy)
+                {
+                    Clipboard.SetText(report);
+                    SendNotice(view, "已复制脱敏故障报告。", false);
+                }
+                else view.Post(new { type, seq, id, report });
+            }
+            catch (Exception ex)
+            {
+                if (!IsLocalError(ex) && !(ex is ExternalException)) throw;
+                if (exiting || cleaning || view != panel || !view.Ready || !view.Visible) return;
+                if (!copy) view.Post(new { type, seq, error = true });
+                SendNotice(view, copy ? "无法复制故障报告，请重试。" : "无法读取故障记录，请刷新重试。", true);
             }
         }
 
@@ -917,7 +960,6 @@ namespace NetPulse
                     next.IntervalSeconds = ReadInt(values, "IntervalSeconds");
                     if (values.ContainsKey("ActiveIntervalSeconds"))
                         next.ActiveIntervalSeconds = ReadInt(values, "ActiveIntervalSeconds");
-                    next.DataSaverMode = ReadBool(values, "DataSaverMode");
                     next.SlowLatencyMs = ReadInt(values, "SlowLatencyMs");
                     next.WakeGraceSeconds = ReadInt(values, "WakeGraceSeconds");
                     break;
@@ -1107,7 +1149,7 @@ namespace NetPulse
 
         private async void Clean(WebPanelForm view)
         {
-            if (MessageBox.Show(view, "将关闭开机自启，清理以下目录中的配置、日志和站点图标：" +
+            if (MessageBox.Show(view, "将关闭开机自启，清理以下目录中的配置、日志、故障记录和站点图标：" +
                 Environment.NewLine + store.DataDir + Environment.NewLine + "同时清理面板缓存并退出 NetPulse。是否继续？",
                 "清理本机数据", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
@@ -1119,6 +1161,9 @@ namespace NetPulse
                 return;
             }
             cleaning = true;
+            incidentsStopped = true;
+            incidentTracker.Discard();
+            Task writer = incidents.Stop(true);
             if (history != null) history.DiscardPending();
             tray.Visible = false;
             scheduler.Stop();
@@ -1132,12 +1177,19 @@ namespace NetPulse
             catch (Exception) { }
             try
             {
+                if (await Task.WhenAny(writer, Task.Delay(5000)) != writer)
+                    throw new IOException("等待故障记录写入结束超时。");
+                await writer;
                 await Task.Run(async delegate
                 {
                     for (int attempt = 0; ; attempt++)
                     {
                         bool retry = false;
-                        try { store.Clean(); }
+                        try
+                        {
+                            IncidentStore.Clean(store.DataDir);
+                            store.Clean();
+                        }
                         catch (IOException) { if (attempt >= 9) throw; retry = true; }
                         catch (UnauthorizedAccessException) { if (attempt >= 9) throw; retry = true; }
                         if (!retry) return;
@@ -1202,9 +1254,18 @@ namespace NetPulse
             else MessageBox.Show(message, "NetPulse", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
+        private void StopIncidents()
+        {
+            if (incidentsStopped) return;
+            incidentsStopped = true;
+            incidentTracker.Interrupt("exit");
+            incidents.Stop(false).Wait(1500);
+        }
+
         protected override void ExitThreadCore()
         {
             exiting = true;
+            StopIncidents();
             if (!cleaning && history != null) history.Flush();
             tray.Visible = false;
             base.ExitThreadCore();
@@ -1215,6 +1276,7 @@ namespace NetPulse
             if (disposing)
             {
                 exiting = true;
+                StopIncidents();
                 if (!cleaning && history != null) history.Flush();
                 SystemEvents.PowerModeChanged -= OnPower;
                 SystemEvents.DisplaySettingsChanged -= OnDisplay;

@@ -10,7 +10,6 @@ namespace NetPulse
         public bool AutoStart { get; set; }
         public int IntervalSeconds { get; set; }
         public int ActiveIntervalSeconds { get; set; }
-        public bool DataSaverMode { get; set; }
         public int SlowLatencyMs { get; set; }
         public int WakeGraceSeconds { get; set; }
         public string ProxyMode { get; set; }
@@ -47,7 +46,6 @@ namespace NetPulse
             AutoStart = false;
             IntervalSeconds = 10;
             ActiveIntervalSeconds = 3;
-            DataSaverMode = false;
             SlowLatencyMs = 1200;
             WakeGraceSeconds = 12;
             ProxyMode = "auto";
@@ -56,7 +54,7 @@ namespace NetPulse
             DetectProxyRegion = true;
             AllowPublicFaviconFallback = false;
             OrbEnabled = true;
-            OrbPlacement = "floating";
+            OrbPlacement = "taskbar";
             OrbShape = "orb";
             OrbOpacity = 0.92;
             OrbAutoHideEdge = true;
@@ -114,10 +112,10 @@ namespace NetPulse
             return new List<ProbeTarget>
             {
                 Preset("google", "Google", "https://www.google.com/generate_204", "GET", "204,200", true, 4500),
-                Preset("antigravity", "Antigravity", "https://daily-cloudcode-pa.googleapis.com", "HEAD", "200,204,301,302,400,401,403,404,405", true, 5000),
+                Preset("antigravity", "Antigravity", "https://daily-cloudcode-pa.googleapis.com", "HEAD", "200,204,301,302,400,401,403,404,405", false, 5000),
                 Preset("chatgpt", "ChatGPT", "https://api.openai.com/v1/models", "GET", "200,401,403,429", true, 5000),
-                Preset("claude", "Claude", "https://api.anthropic.com/v1/messages", "HEAD", "200,400,401,403,405,429", true, 6500),
-                Preset("grok", "Grok", "https://api.x.ai/v1/models", "GET", "200,401,403,404,405,429", true, 5500),
+                Preset("claude", "Claude", "https://api.anthropic.com/v1/messages", "HEAD", "200,400,401,403,405,429", false, 6500),
+                Preset("grok", "Grok", "https://api.x.ai/v1/models", "GET", "200,401,403,404,405,429", false, 5500),
                 Preset("baidu", "Baidu", "https://www.baidu.com", "HEAD", "200,301,302", true, 4000, "direct"),
                 Preset("github", "GitHub", "https://api.github.com", "HEAD", "200,301,302,403"),
                 Preset("youtube", "YouTube", "https://www.youtube.com/generate_204", "GET", "204,200"),
@@ -193,6 +191,15 @@ namespace NetPulse
         public int? ResponseMs { get; set; }
         public string ErrorCode { get; set; }
         public string Error { get; set; }
+        internal string FailureStage { get; set; }
+        internal bool IsLocalProxy
+        {
+            get
+            {
+                ProxyEndpoint endpoint = ProxyEndpoint.Parse(ResolvedEndpoint, null);
+                return endpoint != null && endpoint.IsLoopback;
+            }
+        }
         public string CheckedAtUtcIso { get; set; }
         public long EstimatedBytes { get; set; }
 
@@ -210,13 +217,6 @@ namespace NetPulse
                 default: return "未确定";
             }
         }
-
-        internal TargetProbeResult CachedCopy()
-        {
-            var copy = (TargetProbeResult)MemberwiseClone();
-            copy.FromCache = true;
-            return copy;
-        }
     }
 
     public sealed class ProbeSample
@@ -228,7 +228,6 @@ namespace NetPulse
     public sealed class ProbeSnapshot
     {
         public string CheckedAtUtcIso { get; set; }
-        public bool DataSaverRound { get; set; }
         public bool NetworkAvailable { get; set; }
         public ProxyStatusInfo Proxy { get; set; }
         public DiagnosisResult Diagnosis { get; set; }
@@ -259,6 +258,80 @@ namespace NetPulse
         {
             return Create("paused", "paused", "检测已暂停", "可手动立即检测，或恢复定时检测。");
         }
+    }
+
+    // Only these projections may cross the incident storage boundary. No raw probe references.
+    internal sealed class IncidentRecord
+    {
+        public int SchemaVersion { get; set; }
+        public string Id { get; set; }
+        public string State { get; set; }
+        public string Category { get; set; }
+        public string Confidence { get; set; }
+        public string StartedUtcIso { get; set; }
+        public string FirstRecoveredUtcIso { get; set; }
+        public string ClosedUtcIso { get; set; }
+        public string InterruptedReason { get; set; }
+        public long DurationMs { get; set; }
+        public int FailedRounds { get; set; }
+        public string GatewayResult { get; set; }
+        public List<IncidentSnapshot> Snapshots { get; set; }
+        public List<IncidentChange> Changes { get; set; }
+        public int OmittedChanges { get; set; }
+        public bool Truncated { get; set; }
+
+        // Published snapshots and change entries are immutable. Only their lists change.
+        internal IncidentRecord Copy()
+        {
+            var copy = (IncidentRecord)MemberwiseClone();
+            copy.Snapshots = new List<IncidentSnapshot>(Snapshots);
+            copy.Changes = new List<IncidentChange>(Changes);
+            return copy;
+        }
+    }
+
+    internal sealed class IncidentChange
+    {
+        public string UtcIso { get; set; }
+        public string Stage { get; set; }
+    }
+
+    internal sealed class IncidentSnapshot
+    {
+        public string Kind { get; set; }
+        public string CheckedAtUtcIso { get; set; }
+        public bool NetworkAvailable { get; set; }
+        public bool? LocalListening { get; set; }
+        public string ProxyPathKind { get; set; }
+        public int ProxyTotal { get; set; }
+        public int ProxyFailed { get; set; }
+        public int DirectTotal { get; set; }
+        public int DirectFailed { get; set; }
+        public int UnexpectedHttp { get; set; }
+        public List<IncidentTarget> Targets { get; set; }
+
+        internal IncidentSnapshot Limit(int count)
+        {
+            var copy = (IncidentSnapshot)MemberwiseClone();
+            copy.Targets = Targets.Take(count).ToList();
+            return copy;
+        }
+    }
+
+    internal sealed class IncidentTarget
+    {
+        public string PresetId { get; set; }
+        public int CustomOrdinal { get; set; }
+        public string Route { get; set; }
+        public bool Success { get; set; }
+        public string ErrorCode { get; set; }
+        public string FailureStage { get; set; }
+        public int? HttpStatus { get; set; }
+        public int LatencyMs { get; set; }
+        public int? ConnectMs { get; set; }
+        public int? TunnelMs { get; set; }
+        public int? TlsMs { get; set; }
+        public int? ResponseMs { get; set; }
     }
 
     public sealed class EventLogItem
