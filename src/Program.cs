@@ -9,8 +9,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("NetPulse")]
 [assembly: AssemblyDescription("Windows network and proxy connectivity monitor")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace NetPulse

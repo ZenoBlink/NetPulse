@@ -24,26 +24,6 @@
     clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 3v5l3 2'
   };
 
-  const logos = {
-    google: ['#fff', '<path d="M21 12.2c0-.7-.06-1.2-.18-1.8H12v3.3h5c-.2 1-.85 2-1.85 2.65l2.7 2.1c1.8-1.65 3.15-3.65 3.15-6.25Z" fill="#4285f4"/><path d="M12 21c2.5 0 4.5-.83 5.85-2.55l-2.7-2.1c-.74.48-1.83.83-3.15.83-2.42 0-4.47-1.63-5.2-3.83l-2.8 2.15A9 9 0 0 0 12 21Z" fill="#34a853"/><path d="M6.8 13.35a5.4 5.4 0 0 1 0-3.5L4 7.7a9 9 0 0 0 0 7.8Z" fill="#fbbc05"/><path d="M12 6.2c1.4 0 2.63.48 3.6 1.4L18 5.3A8.5 8.5 0 0 0 12 3a9 9 0 0 0-8 4.7l2.8 2.15C7.53 7.65 9.58 6.2 12 6.2Z" fill="#ea4335"/>'],
-    antigravity: ['#f2f5ff', '<defs><linearGradient id="g"><stop stop-color="#30ad87"/><stop offset=".52" stop-color="#478bff"/><stop offset="1" stop-color="#9a70ff"/></linearGradient></defs><path d="M4.7 17c2.8-3.8 4-9.4 7.3-10.5 3.3 1.1 4.5 6.7 7.3 10.5" fill="none" stroke="url(#g)" stroke-width="3.2" stroke-linecap="round"/><circle cx="12" cy="16" r="1.5" fill="#5476e3"/>'],
-    chatgpt: ['#187963', '<g fill="none" stroke="white" stroke-width="1.25" stroke-linejoin="round"><path d="M12 5c3-2 6.5.1 6.5 3.2 3.2 1.4 3.2 5.1.7 6.9.2 3.5-3 5.6-5.8 4.4-2.7 2-6.5.2-6.6-3.1-3.2-1.4-3.3-5-.7-6.9C5.8 6 9.3 4 12 5Z"/><path d="m12 5-4 2.4v6l4 2.4m6.5-7.6-4.1-2.1-5 3v4.8m9.8 1.2v-4.6l-5-2.9-4.2 2.5m3.4 9.4 4-2.4v-6l-4-2.4m-6.6 7.7 4.1 2.1 5-3v-4.8m-9.8-1.2v4.6l5 2.9 4.2-2.5"/></g>'],
-    claude: ['#ad553e', '<path d="m12 3 .7 6.2 3.4-4.9-1.9 5.9L20 7.5l-4.4 4.3 6.1.1-5.9 1.9 5.1 3.5-6-1.7 2.5 5.5-4.2-4.5-.9 5.2-1-5.1-4.1 4.3 2.3-5.4-5.8 1.5 4.8-3.4-5.6-1.8 6-.2-4.2-4.2 5.6 2.5-1.8-5.7 3.1 4.8Z" fill="#fff1e9"/>'],
-    grok: ['#20222b', '<path d="M19.6 4.5 9 16.4c-.8-.9-1.3-2-1.3-3.3a5 5 0 0 1 6.9-4.6l1.6-1.8A7 7 0 0 0 5.6 13c0 2.1.9 4 2.4 5.3l1.4 1.3L20 7v-2.5Z" fill="#fff"/><path d="M12 19.9a7 7 0 0 0 8.1-7.5l-2 2.2a5.2 5.2 0 0 1-4.3 3.5Z" fill="#fff"/>'],
-    baidu: ['#eef0ff', '<g fill="#293fc1"><ellipse cx="6.1" cy="9.1" rx="1.8" ry="2.4" transform="rotate(-23 6 9)"/><ellipse cx="10" cy="6.7" rx="1.7" ry="2.4" transform="rotate(-10 10 7)"/><ellipse cx="14.4" cy="6.8" rx="1.7" ry="2.3" transform="rotate(12 14 7)"/><ellipse cx="18.1" cy="9.6" rx="1.7" ry="2.3" transform="rotate(26 18 10)"/><path d="M8.5 12.6c1.6-1.2 2.1-2.5 3.6-2.5 1.7 0 2.2 1.3 3.6 2.5 1.4 1.3 3 2.8 2.4 4.5-.6 1.8-2.7 2.2-4 1.5a4.6 4.6 0 0 0-3.8 0c-1.5.7-3.5.2-4.1-1.5-.6-1.7.9-3.2 2.3-4.5Z"/></g><path d="M10 13v3.7H8.7v-2H10m1.6-.1v2h2v-2m1.6-.1v2" stroke="white" stroke-width=".7" fill="none"/>'],
-    github: ['#252938', '<path d="M12 4a8 8 0 0 0-2.6 15.6c.4.08.55-.17.55-.39v-1.5c-2.3.5-2.9-1-2.9-1-.37-.92-.91-1.17-.91-1.17-.75-.52.06-.5.06-.5.83.06 1.27.84 1.27.84.74 1.25 1.93.89 2.4.67.08-.52.29-.89.53-1.1-1.88-.21-3.84-.93-3.84-4.16 0-.91.34-1.66.86-2.24-.09-.22-.37-1.07.08-2.22 0 0 .68-.22 2.25.85a8 8 0 0 1 4.1 0c1.57-1.07 2.25-.85 2.25-.85.45 1.15.17 2 .08 2.22.52.58.85 1.33.85 2.24 0 3.24-1.96 3.94-3.85 4.15.3.27.58.76.58 1.53v2.25c0 .22.15.47.56.39A8 8 0 0 0 12 4Z" fill="#fff"/>'],
-    youtube: ['#d82035', '<rect x="3.5" y="6.5" width="17" height="11" rx="3.4" fill="#fff"/><path d="m10 9 5 3-5 3Z" fill="#d82035"/>'],
-    x: ['#20232b', '<path d="M5 5h3.8L19 19h-3.8Z M18.8 5 5.3 19" stroke="#fff" stroke-width="1.55" stroke-linejoin="round" fill="none"/>'],
-    facebook: ['#1768d6', '<path d="M14.6 8.2H16V5.4c-.6-.1-1.5-.3-2.5-.3-2.7 0-4 1.4-4 4.3v1.9H7v2.9h2.5V21h3.1v-6.8h2.7l.5-2.9h-3.2V9.7c0-1 .3-1.5 2-1.5Z" fill="white"/>'],
-    netflix: ['#1c1a25', '<path d="M7 4h3.1v15l-3.1.6zm6.9.1H17v15.5l-3.1-.6Z" fill="#b51025"/><path d="M7 4h3.2l6.8 15.6-3.6-.6Z" fill="#ee2540"/>'],
-    discord: ['#4e57d7', '<path d="M7 7.2a12 12 0 0 1 3-1l.4 1a10 10 0 0 1 3.2 0l.4-1a12 12 0 0 1 3 1c1.8 2.5 2.4 5 2.4 7.6a12 12 0 0 1-4 2l-.8-1.5 1.2-.6a9.5 9.5 0 0 1-7.6 0l1.2.6-.8 1.5a12 12 0 0 1-4-2c0-2.6.6-5.1 2.4-7.6Z" fill="white"/><g fill="#4e57d7"><ellipse cx="9.4" cy="12.3" rx="1.15" ry="1.45"/><ellipse cx="14.6" cy="12.3" rx="1.15" ry="1.45"/></g>'],
-    telegram: ['#1688b8', '<path d="m4.5 11.4 14-5.4c.7-.2 1 .1.8.9l-2.4 11.3c-.1.7-.6.8-1.1.4l-3.7-2.8-1.8 1.7c-.2.2-.4.2-.5-.2l.2-3.2 6.8-6.2-8.5 5.4-3.5-1c-.7-.2-.7-.6-.3-.9Z" fill="white"/>'],
-    reddit: ['#d74622', '<g stroke="white" stroke-width="1.3" fill="white"><path d="m12 9 1.1-4 4.3.9" fill="none"/><circle cx="18" cy="6" r="1.15"/><circle cx="5.4" cy="11.4" r="1.4"/><circle cx="18.6" cy="11.4" r="1.4"/><ellipse cx="12" cy="13.6" rx="6.6" ry="4.25"/></g><g fill="#d74622"><circle cx="9.4" cy="13" r="1"/><circle cx="14.6" cy="13" r="1"/><path d="M9.3 15.1c1.5 1.6 3.9 1.6 5.4 0" fill="none" stroke="#d74622" stroke-width=".7" stroke-linecap="round"/></g>'],
-    spotify: ['#177849', '<g stroke="#e8ffee" stroke-linecap="round" fill="none"><path d="M5.5 9.1c4-1.4 9.4-1 13.2 1.1" stroke-width="1.9"/><path d="M6.7 12.3c3.7-1.2 7.6-.7 10.7.9" stroke-width="1.65"/><path d="M7.6 15.2c3.1-.8 6-.4 8.5.8" stroke-width="1.45"/></g>'],
-    twitch: ['#6943c9', '<path d="M5 4h15v10l-4.4 4.4h-3.1L9 21v-2.6H5Z" fill="white"/><path d="M7.5 6.4H18v6.8l-3.4 3.1h-2.7L10 18v-1.7H7.5Z" fill="#6943c9"/><path d="M12 8.5v4m3.4-4v4" stroke="white" stroke-width="1.25"/>'],
-    gemini: ['#263f8c', '<defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#bda2fc"/><stop offset=".48" stop-color="#85b1ff"/><stop offset="1" stop-color="#d1efff"/></linearGradient></defs><path d="M12 2.9c1.6 5.6 3.4 7.5 9 9.1-5.6 1.6-7.4 3.5-9 9.1-1.6-5.6-3.4-7.5-9-9.1 5.6-1.6 7.4-3.5 9-9.1Z" fill="url(#g)"/>']
-  };
-
   function vector(name) {
     const svg = document.createElementNS(svgNs, 'svg');
     const path = document.createElementNS(svgNs, 'path');
@@ -69,22 +49,12 @@
     return value.replace(/[&<>"']/g, char => entities[char]);
   }
 
-  const builtins = new Map(Object.entries(logos).map(([id, [background, mark]]) => [
-    id, dataUri('<svg xmlns="' + svgNs + '" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="' + background + '"/>' + mark + '</svg>')
-  ]));
-
   function site(target, cached) {
-    if (target.IsBuiltin && builtins.has(target.Id)) return builtins.get(target.Id);
+    if (target.IsBuiltin && /^[a-z0-9-]+$/.test(target.Id)) return 'site-' + target.Id + '.png';
     if (typeof cached === 'string' && /^data:image\/(?:png|x-icon|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(cached)) return cached;
-    const seed = String(target.Id || target.Name || 'NetPulse');
-    let hash = 2166136261;
-    for (const char of seed) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
-    const hue = (hash >>> 0) % 360;
     const letter = escapeXml(Array.from(String(target.Name || 'N').trim())[0]?.toUpperCase() || 'N');
-    return dataUri('<svg xmlns="' + svgNs + '" viewBox="0 0 24 24"><defs><linearGradient id="g" x2="1" y2="1">' +
-      '<stop stop-color="hsl(' + hue + ',58%,40%)"/><stop offset="1" stop-color="hsl(' + ((hue + 43) % 360) + ',64%,31%)"/>' +
-      '</linearGradient></defs><rect width="24" height="24" rx="5.5" fill="url(#g)"/>' +
-      '<text x="12" y="13" dominant-baseline="middle" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="13" font-weight="700" fill="white">' +
+    return dataUri('<svg xmlns="' + svgNs + '" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="#3e5ea7"/>' +
+      '<text x="12" y="13" dominant-baseline="middle" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="12" font-weight="700" fill="white">' +
       letter + '</text></svg>');
   }
 

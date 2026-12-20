@@ -312,7 +312,7 @@ namespace NetPulse
             if (config.OrbEnabled && orb == null)
             {
                 orb = new FloatingOrbForm(config, (rect, side) => ToggleDetail(rect, side, false),
-                    ShowContextMenu, SaveOrbPosition, sessionLocked);
+                    ShowContextMenu, SaveOrbPosition, sessionLocked, store.Log);
                 if (IsDetailActive()) orb.SetPinnedOpen(true);
                 lastOrbLevel = null;
                 lastOrbLatency = null;

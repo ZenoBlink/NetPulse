@@ -43,13 +43,17 @@ namespace NetPulse
             }
         }
 
-        internal void Present(IntPtr window, Point position, byte opacity)
+        internal bool Present(IntPtr window, Point position, byte opacity)
         {
             Size size = Bitmap.Size;
             Point source = Point.Empty;
             var blend = new AlphaBlend { Opacity = opacity, AlphaFormat = 1 };
             if (UpdateLayeredWindow(window, IntPtr.Zero, ref position, ref size, memoryDc, ref source, 0, ref blend, 2))
+            {
                 PixelSubmitCount++;
+                return true;
+            }
+            return false;
         }
 
         internal void MoveOnly(IntPtr window, Point position)

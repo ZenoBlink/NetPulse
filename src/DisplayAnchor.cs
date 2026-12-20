@@ -61,6 +61,18 @@ namespace NetPulse
         private const uint WinEventSkipOwnProcess = 0x0002;
         private const int DwmwaExcludedFromPeek = 12;
 
+        [DllImport("user32.dll")]
+        internal static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        internal static extern bool ShowWindow(IntPtr hwnd, int command);
+
+        internal static bool MatchesBounds(IntPtr hwnd, Rectangle expected)
+        {
+            Rect actual;
+            return GetWindowRect(hwnd, out actual) && actual.Left == expected.Left && actual.Top == expected.Top &&
+                actual.Right == expected.Right && actual.Bottom == expected.Bottom;
+        }
+
         internal static bool IsAbove(IntPtr target, IntPtr reference)
         {
             if (target == IntPtr.Zero || reference == IntPtr.Zero) return false;
@@ -139,7 +151,7 @@ namespace NetPulse
         [DllImport("user32.dll")]
         private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
         [DllImport("user32.dll")]
-        private static extern bool IsWindowVisible(IntPtr hwnd);
+        internal static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")]
         private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
         [DllImport("user32.dll")]

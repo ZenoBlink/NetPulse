@@ -22,6 +22,7 @@ namespace NetPulse
         };
         private const string RuntimeDownload = "https://developer.microsoft.com/microsoft-edge/webview2/";
         private readonly string uiDir, userDataDir;
+        private readonly Icon appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         private readonly Timer idle = new Timer { Interval = 600000 };
         private readonly Action<WebPanelForm, string, Dictionary<string, object>> onMessage;
         private readonly Action<WebPanelForm> onDispose;
@@ -47,7 +48,8 @@ namespace NetPulse
             MaximizeBox = true;
             TopMost = false;
             DoubleBuffered = true;
-            Text = "NetPulse · 设置与外观";
+            Text = "NetPulse";
+            Icon = appIcon;
 
             idle.Tick += delegate { Dispose(); };
         }
@@ -73,6 +75,9 @@ namespace NetPulse
                 ResumeWebViewIfNeeded();
                 if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
                 if (!Visible) Show();
+                // A hidden process launch can leave the HWND hidden after WinForms reports Visible.
+                if (Visible && !IsWindowVisible(Handle))
+                    ShowWindow(Handle, 5 /* SW_SHOW */);
                 if (ready)
                 {
                     Post(new { type = "visibility", visible = true });
@@ -283,7 +288,8 @@ namespace NetPulse
             Uri uri;
             if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || uri.Scheme != "https" || uri.IdnHost != HostName ||
                 !uri.IsDefaultPort || uri.UserInfo.Length != 0 || uri.Query.Length != 0) return false;
-            return Array.IndexOf(RequiredAssets, uri.AbsolutePath.Substring(1)) >= 0;
+            string asset = uri.AbsolutePath.Substring(1);
+            return Array.IndexOf(RequiredAssets, asset) >= 0 || DesktopUi.SiteAssets.Contains(asset);
         }
 
         private void Receive(object sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -412,6 +418,7 @@ namespace NetPulse
                 ready = false;
                 suspendEpoch++;
                 idle.Dispose();
+                if (appIcon != null) appIcon.Dispose();
                 if (web != null)
                 {
                     web.Dispose();
@@ -424,6 +431,10 @@ namespace NetPulse
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindowVisible(IntPtr window);
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]

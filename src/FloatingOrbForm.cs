@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -145,191 +147,53 @@ namespace NetPulse
             }
         }
 
-        internal static void DrawSiteIcon(Graphics g, RectangleF rect, ProbeTarget target, Bitmap customBitmap, bool dark)
-        {
-            float r = rect.Width * 0.28f;
-            string id = target != null && target.Id != null ? target.Id.ToLowerInvariant() : "";
-            Color tint = BrandColor(id, target != null ? target.Name : "");
+        internal static readonly HashSet<string> SiteAssets = new HashSet<string>(
+            ProbeTarget.Presets().ConvertAll(t => "site-" + t.Id + ".png"), StringComparer.Ordinal);
 
-            using (GraphicsPath badge = Round(rect, r))
+        internal static void DrawSiteIcon(Graphics g, RectangleF rect, ProbeTarget target, Bitmap customBitmap)
+        {
+            // Both WebView2 and the native badge cache use the same packaged artwork.
+            if (target.IsBuiltin)
+            {
+                string asset = "site-" + target.Id + ".png";
+                if (SiteAssets.Contains(asset))
+                {
+                    try
+                    {
+                        using (var image = new Bitmap(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui", asset)))
+                        {
+                            var mode = g.InterpolationMode;
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawImage(image, rect);
+                            g.InterpolationMode = mode;
+                            return;
+                        }
+                    }
+                    catch (ArgumentException) { }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            using (GraphicsPath badge = Round(rect, rect.Width * 0.23f))
             {
                 if (customBitmap != null)
                 {
                     GraphicsState saved = g.Save();
                     g.SetClip(badge, CombineMode.Intersect);
-                    InterpolationMode prevMode = g.InterpolationMode;
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.DrawImage(customBitmap, rect);
-                    g.InterpolationMode = prevMode;
                     g.Restore(saved);
-                    using (var rim = new Pen(Color.FromArgb(dark ? 45 : 35, 255, 255, 255), 0.9f))
-                        g.DrawPath(rim, badge);
                     return;
                 }
-
-                Color bgTop = Blend(tint, dark ? Color.FromArgb(20, 28, 44) : Color.White, dark ? 0.66 : 0.84);
-                Color bgBot = Blend(tint, dark ? Color.FromArgb(14, 20, 32) : Color.FromArgb(240, 245, 252), dark ? 0.74 : 0.90);
-                using (var bg = new LinearGradientBrush(rect, bgTop, bgBot, 135f))
-                using (var rim = new Pen(WithAlpha(tint, dark ? 95 : 70), 0.9f))
+                string letter = string.IsNullOrWhiteSpace(target.Name) ? "?" :
+                    System.Globalization.StringInfo.GetNextTextElement(target.Name.Trim()).ToUpperInvariant();
+                using (var bg = new SolidBrush(Color.FromArgb(62, 94, 167)))
+                using (var font = new Font("Segoe UI", rect.Width * 0.5f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 {
                     g.FillPath(bg, badge);
-                    g.DrawPath(rim, badge);
+                    g.DrawString(letter, font, Brushes.White, rect, fmt);
                 }
-
-                DrawProceduralGlyph(g, rect, id, target != null ? target.Name : "?", tint, dark);
-            }
-        }
-
-        private static Color BrandColor(string id, string name)
-        {
-            switch (id)
-            {
-                case "google": return Color.FromArgb(66, 133, 244);
-                case "antigravity": return Color.FromArgb(56, 189, 248);
-                case "chatgpt": return Color.FromArgb(16, 163, 127);
-                case "claude": return Color.FromArgb(217, 119, 87);
-                case "grok": return Color.FromArgb(148, 163, 184);
-                case "baidu": return Color.FromArgb(41, 108, 255);
-                case "github": return Color.FromArgb(139, 92, 246);
-                case "youtube": return Color.FromArgb(239, 68, 68);
-                case "x": return Color.FromArgb(148, 163, 184);
-                case "facebook": return Color.FromArgb(24, 119, 242);
-                case "netflix": return Color.FromArgb(229, 9, 20);
-                case "discord": return Color.FromArgb(88, 101, 242);
-                case "telegram": return Color.FromArgb(34, 158, 217);
-                case "reddit": return Color.FromArgb(255, 69, 0);
-                case "spotify": return Color.FromArgb(29, 185, 84);
-                case "twitch": return Color.FromArgb(145, 70, 255);
-                case "gemini": return Color.FromArgb(124, 132, 255);
-                default:
-                    int hash = 0;
-                    string s = name ?? id ?? "N";
-                    for (int i = 0; i < s.Length; i++) hash = (hash * 31 + s[i]) & 0x7FFFFFFF;
-                    Color[] palette = new[]
-                    {
-                        Color.FromArgb(69, 135, 248), Color.FromArgb(16, 185, 129), Color.FromArgb(139, 92, 246),
-                        Color.FromArgb(245, 158, 11), Color.FromArgb(236, 72, 153), Color.FromArgb(20, 184, 166)
-                    };
-                    return palette[hash % palette.Length];
-            }
-        }
-
-        private static void DrawProceduralGlyph(Graphics g, RectangleF rect, string id, string name, Color tint, bool dark)
-        {
-            float cx = rect.X + rect.Width * 0.5f;
-            float cy = rect.Y + rect.Height * 0.5f;
-            float u = rect.Width / 24f;
-            Color ink = dark ? Blend(tint, Color.White, 0.45) : Blend(tint, Color.FromArgb(20, 30, 46), 0.20);
-
-            if (id == "google")
-            {
-                using (var pBlue = new Pen(Color.FromArgb(66, 133, 244), 2.5f * u) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                using (var pRed = new Pen(Color.FromArgb(234, 67, 53), 2.5f * u) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                using (var pYel = new Pen(Color.FromArgb(251, 188, 5), 2.5f * u) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                using (var pGrn = new Pen(Color.FromArgb(52, 168, 83), 2.5f * u) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                {
-                    var box = new RectangleF(cx - 5.5f * u, cy - 5.5f * u, 11f * u, 11f * u);
-                    g.DrawArc(pRed, box, 200, 110);
-                    g.DrawArc(pYel, box, 125, 75);
-                    g.DrawArc(pGrn, box, 35, 90);
-                    g.DrawArc(pBlue, box, -15, 55);
-                    g.DrawLine(pBlue, cx + 0.3f * u, cy, cx + 5.6f * u, cy);
-                }
-                return;
-            }
-            if (id == "antigravity")
-            {
-                using (var pen = new Pen(ink, 1.9f * u) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                {
-                    g.DrawLines(pen, new[]
-                    {
-                        new PointF(cx - 5.5f * u, cy + 4.5f * u),
-                        new PointF(cx, cy - 5.5f * u),
-                        new PointF(cx + 5.5f * u, cy + 4.5f * u)
-                    });
-                    g.DrawLine(pen, cx - 3.2f * u, cy + 1.4f * u, cx + 3.2f * u, cy + 1.4f * u);
-                }
-                return;
-            }
-            if (id == "chatgpt")
-            {
-                using (var pen = new Pen(ink, 1.45f * u))
-                {
-                    for (int i = 0; i < 6; i++)
-                    {
-                        double a = i * Math.PI / 3.0;
-                        float ox = cx + (float)Math.Cos(a) * 2.4f * u;
-                        float oy = cy + (float)Math.Sin(a) * 2.4f * u;
-                        g.DrawEllipse(pen, ox - 3.2f * u, oy - 3.2f * u, 6.4f * u, 6.4f * u);
-                    }
-                }
-                return;
-            }
-            if (id == "claude" || id == "gemini")
-            {
-                using (var path = new GraphicsPath())
-                using (var brush = new SolidBrush(ink))
-                {
-                    float rOut = 6.2f * u, rIn = 1.9f * u;
-                    var pts = new PointF[8];
-                    for (int i = 0; i < 8; i++)
-                    {
-                        double a = i * Math.PI / 4.0 - Math.PI / 2.0;
-                        float rr = (i % 2 == 0) ? rOut : rIn;
-                        pts[i] = new PointF(cx + (float)Math.Cos(a) * rr, cy + (float)Math.Sin(a) * rr);
-                    }
-                    path.AddPolygon(pts);
-                    g.FillPath(brush, path);
-                }
-                return;
-            }
-            if (id == "grok")
-            {
-                using (var pen = new Pen(ink, 1.8f * u) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                {
-                    g.DrawArc(pen, cx - 5f * u, cy - 5f * u, 10f * u, 10f * u, 40, 290);
-                    g.DrawLine(pen, cx - 4.5f * u, cy + 4.5f * u, cx + 5.2f * u, cy - 5.2f * u);
-                }
-                return;
-            }
-            if (id == "youtube")
-            {
-                using (var brush = new SolidBrush(ink))
-                using (var tri = new GraphicsPath())
-                {
-                    tri.AddPolygon(new[]
-                    {
-                        new PointF(cx - 2.6f * u, cy - 3.8f * u),
-                        new PointF(cx + 4.4f * u, cy),
-                        new PointF(cx - 2.6f * u, cy + 3.8f * u)
-                    });
-                    g.FillPath(brush, tri);
-                }
-                return;
-            }
-            if (id == "telegram")
-            {
-                using (var brush = new SolidBrush(ink))
-                using (var plane = new GraphicsPath())
-                {
-                    plane.AddPolygon(new[]
-                    {
-                        new PointF(cx - 5.5f * u, cy + 0.2f * u),
-                        new PointF(cx + 5.5f * u, cy - 4.8f * u),
-                        new PointF(cx + 2.6f * u, cy + 5.0f * u),
-                        new PointF(cx - 0.8f * u, cy + 1.8f * u)
-                    });
-                    g.FillPath(brush, plane);
-                }
-                return;
-            }
-
-            string letter = id == "baidu" ? "B" : (id == "x" ? "X" : (string.IsNullOrEmpty(name) ? "?" : name.Substring(0, 1).ToUpperInvariant()));
-            using (var font = new Font("Segoe UI", Math.Max(9f, 11.5f * u), FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var brush = new SolidBrush(ink))
-            using (var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            {
-                g.DrawString(letter, font, brush, rect, fmt);
             }
         }
 
@@ -429,6 +293,9 @@ namespace NetPulse
         private readonly StringFormat tight = (StringFormat)StringFormat.GenericTypographic.Clone();
 
         private AppConfig config;
+        private readonly Action<string, string, string> log;
+        private DateTime nextRepairLog, nextHandleRetry;
+        private int failedPresents;
         private bool taskbarAvailable;
         private IntPtr taskbarTrayHwnd;
         private IntPtr hookedTrayHwnd, fgEventHook, capEventHook;
@@ -446,13 +313,14 @@ namespace NetPulse
         private int? latencyValue;
 
         internal FloatingOrbForm(AppConfig config, Action<Rectangle, string> detail, Action<Point> menu,
-            Func<DisplayAnchor, bool> remember, bool initiallyLocked)
+            Func<DisplayAnchor, bool> remember, bool initiallyLocked, Action<string, string, string> log)
         {
             this.config = config;
             openDetail = detail;
             openMenu = menu;
             savePosition = remember;
             locked = initiallyLocked;
+            this.log = log;
             FormBorderStyle = FormBorderStyle.None;
             AutoScaleMode = AutoScaleMode.None;
             ShowInTaskbar = false;
@@ -641,16 +509,45 @@ namespace NetPulse
                 UpdatePointerTargets();
                 SetAnimation();
             }
-            if (forceRender || !wasVisible || sizeChanged) RenderFrame();
-            else if (moved)
+            // The shell can hide or move the HWND independently of WinForms' Visible flag.
+            bool hidden = wasVisible && (!Visible || !IsHandleCreated ||
+                !TaskbarAnchor.IsWindowVisible(Handle) || TaskbarAnchor.IsIconic(Handle));
+            int pad = DesktopUi.Scale(TaskbarPadDip, dpi);
+            bool displaced = wasVisible && !hidden && !moved && !sizeChanged &&
+                !TaskbarAnchor.MatchesBounds(Handle, Rectangle.Inflate(fullBounds, pad, pad));
+            bool rebuild = failedPresents >= 3 && !pressed && DateTime.UtcNow >= nextHandleRetry;
+            bool retrying = failedPresents != 0;
+            if (rebuild)
             {
-                int pad = DesktopUi.Scale(TaskbarPadDip, dpi);
-                surface.MoveOnly(Handle, new Point(fullBounds.X - pad, fullBounds.Y - pad));
+                nextHandleRetry = DateTime.UtcNow.AddMinutes(1);
+                UnhookTaskbarEvents();
+                RecreateHandle();
             }
-            if (!wasVisible) Show();
+            if (forceRender || !wasVisible || sizeChanged || hidden || displaced || retrying) RenderFrame();
+            else if (moved)
+                surface.MoveOnly(Handle, new Point(fullBounds.X - pad, fullBounds.Y - pad));
+            if (!Visible) Show();
+            if (hidden || rebuild)
+                TaskbarAnchor.ShowWindow(Handle, 4 /* SW_SHOWNOACTIVATE */);
+            if (hidden || displaced || retrying || failedPresents != 0)
+            {
+                string reason = rebuild ? "连续绘制失败，重建窗口" : retrying || failedPresents != 0 ? "窗口绘制失败" :
+                    hidden ? "检测到窗口隐藏或最小化" : "窗口位置或尺寸异常";
+                LogTaskbarRepair(reason, pad);
+            }
             if (taskbarTrayHwnd != IntPtr.Zero)
                 TaskbarAnchor.EnsureAbove(Handle, taskbarTrayHwnd);
             UpdateTaskbarHooks();
+        }
+
+        private void LogTaskbarRepair(string reason, int pad)
+        {
+            DateTime now = DateTime.UtcNow;
+            if (now < nextRepairLog) return;
+            nextRepairLog = now.AddMinutes(1);
+            bool restored = failedPresents == 0 && TaskbarAnchor.IsWindowVisible(Handle) &&
+                !TaskbarAnchor.IsIconic(Handle) && TaskbarAnchor.MatchesBounds(Handle, Rectangle.Inflate(fullBounds, pad, pad));
+            log("warning", "任务栏胶囊异常", reason + (restored ? "，已恢复。" : "，等待重试。"));
         }
 
         internal void EnsureAboveTaskbar(bool deferFollowUp = false)
@@ -1105,7 +1002,11 @@ namespace NetPulse
                 status, (float)barRatio.Value, (float)arcSweep.Value, valueInk.Value, latencyValue, fx, snow, digits,
                 IsTaskbarMode ? taskbarLatencyFont : latencyFont, unitFont, tight);
             presenting = true;
-            try { surface.Present(Handle, window, (byte)Math.Round(config.OrbOpacity * 255)); }
+            try
+            {
+                bool submitted = surface.Present(Handle, window, (byte)Math.Round(config.OrbOpacity * 255));
+                failedPresents = submitted || !IsTaskbarMode ? 0 : Math.Min(3, failedPresents + 1);
+            }
             finally { presenting = false; }
         }
 

@@ -160,7 +160,6 @@ namespace NetPulse
             internal readonly MotionValue SparkCap = new MotionValue();
             internal readonly MotionValue SparkReveal = new MotionValue();
             internal readonly BarFxNative.StatusMotion RowStatus = new BarFxNative.StatusMotion();
-            internal readonly TextCrossfade CodeBadge = new TextCrossfade();
             internal readonly TextCrossfade Subtext = new TextCrossfade();
             internal string LastCheckedIso;
             internal bool HasPrevTail;
@@ -173,7 +172,7 @@ namespace NetPulse
                 {
                     return Latency.Running || BarRatio.Running || ProbingAlpha.Running || SparkCap.Running ||
                         SparkReveal.Running || RowStatus.Running ||
-                        CodeBadge.Running || Subtext.Running;
+                        Subtext.Running;
                 }
             }
 
@@ -185,7 +184,6 @@ namespace NetPulse
                 SparkCap.Advance(dt);
                 SparkReveal.Advance(dt);
                 RowStatus.Advance(dt);
-                CodeBadge.Advance(dt);
                 Subtext.Advance(dt);
             }
         }
@@ -352,7 +350,6 @@ namespace NetPulse
                     bool slow = ok && res.LatencyMs >= slowCap;
                     string rowLevel = !hasResult ? "idle" : !ok ? "error" : slow ? "warning" : "healthy";
                     float barTarget = !hasResult ? 0f : !ok ? 1f : Math.Max(0.10f, Math.Min(1f, res.LatencyMs / (float)slowCap));
-                    string codeLabel = !hasResult ? "待测" : (res.HttpStatus.HasValue ? res.HttpStatus.Value.ToString(CultureInfo.InvariantCulture) : "ERR");
                     string subtext = !hasResult ? "" : ok ? RouteAndAge(res) : res.Error;
                     bool isRowPending = isBusy && (snap == null || snap.PendingTargetIds == null || snap.PendingTargetIds.Contains(t.Id));
 
@@ -360,7 +357,6 @@ namespace NetPulse
                     if (rowStill) row.BarRatio.Snap(barTarget);
                     else row.BarRatio.To(barTarget, 0.24);
                     row.RowStatus.Set(cfg, useDark, rowLevel, rowStill);
-                    row.CodeBadge.Set(codeLabel, rowStill, 0.18);
                     row.Subtext.Set(subtext, rowStill, 0.20);
                     if (rowStill) row.ProbingAlpha.Snap(isRowPending ? 1 : 0);
                     else row.ProbingAlpha.To(isRowPending ? 1 : 0, 0.20);
@@ -444,7 +440,7 @@ namespace NetPulse
         private int slideDirX;
         private int slideDirY;
         private string expandedTargetId, focusedTargetId;
-        private string timings, httpNote, sampleStats, resolution;
+        private string timings, sampleStats, resolution;
         private string copyLabel = "复制摘要";
         private int pageIndex;
         private long lastPageFlipMs = -10000;
@@ -928,7 +924,7 @@ namespace NetPulse
                 float scale = dpi / 96f;
                 g.TranslateTransform(1f, 1f);
                 g.ScaleTransform(scale, scale);
-                DesktopUi.DrawSiteIcon(g, new RectangleF(0f, 0f, 26f, 26f), target, ResolveIconBitmap(target), dark);
+                DesktopUi.DrawSiteIcon(g, new RectangleF(0f, 0f, 26f, 26f), target, ResolveIconBitmap(target));
             }
             badgeCache[key] = bmp;
             return bmp;
@@ -1586,8 +1582,8 @@ namespace NetPulse
                 if (cachedShell == null)
                     DrawStaticShell(g, widthDip, heightDip, config, dark, f);
 
-                var settingsRect = new RectangleF(widthDip - 68f, 9f, 26f, 26f);
-                var closeRect = new RectangleF(widthDip - 38f, 9f, 26f, 26f);
+                var settingsRect = new RectangleF(widthDip - 70f, 8f, 28f, 28f);
+                var closeRect = new RectangleF(widthDip - 39f, 8f, 28f, 28f);
                 DrawIconButton(g, settingsRect, "settings", dark, accent, text, feedback.Hover("settings"), feedback.Press("settings"));
                 DrawIconButton(g, closeRect, "close", dark, accent, text, feedback.Hover("close"), feedback.Press("close"));
                 hits.Add(new HitRegion { Key = "settings", DipBounds = settingsRect, Enabled = true });
@@ -1601,7 +1597,7 @@ namespace NetPulse
                     if (motion.EgressName.Running && !string.IsNullOrEmpty(motion.EgressName.Previous))
                         egW = Math.Max(egW, g.MeasureString(motion.EgressName.Previous, f.Micro, 100, f.LeftCenter).Width);
                     float pillW = Math.Min(122f, Math.Max(46f, 6f + 15f + 5f + egW + 8f));
-                    var egressRect = new RectangleF(widthDip - 76f - pillW, 12f, pillW, 20f);
+                    var egressRect = new RectangleF(settingsRect.Left - 8f - pillW, 12f, pillW, 20f);
                     float egHover = feedback.Hover("egress");
                     float egPress = feedback.Press("egress");
                     Color pillFill = DesktopUi.Blend(DesktopUi.Blend(panel, text, dark ? 0.08 : 0.045), accent,
@@ -1786,17 +1782,17 @@ namespace NetPulse
                 using (var fDiv = new Pen(Color.FromArgb(dark ? 36 : 45, text), 0.8f))
                     g.DrawLine(fDiv, 12f, footerY, widthDip - 12f, footerY);
                 float by = footerY + 10f;
-                float buttonWidth = widthDip - 24f - 8f;
-                float primaryWidth = (float)Math.Round(buttonWidth * 0.612f);
-                var refRect = new RectangleF(12f, by, primaryWidth, 32f);
-                var pauseRect = new RectangleF(refRect.Right + 8f, by, buttonWidth - primaryWidth, 32f);
+                const float inset = 12f, gap = 10f;
+                float buttonWidth = (widthDip - 2 * inset - gap) / 2f;
+                var refRect = new RectangleF(inset, by, buttonWidth, 32f);
+                var pauseRect = new RectangleF(refRect.Right + gap, by, buttonWidth, 32f);
 
                 DrawPillButton(g, refRect, motion.RefreshLabel, (float)motion.RefreshEnabled.Value, true,
                     feedback.Hover("refresh"), feedback.Press("refresh"),
                     dark, accent, text, f.SmallBold, f.Center);
                 DrawPillButton(g, pauseRect, motion.PauseLabel, 0f, false,
                     feedback.Hover("pause"), feedback.Press("pause"),
-                    dark, accent, text, f.Small, f.Center);
+                    dark, accent, text, f.SmallBold, f.Center);
 
                 if (p0Interactive)
                 {
@@ -1909,7 +1905,7 @@ namespace NetPulse
             TargetProbeResult result = snapshot == null || snapshot.Results == null ? null :
                 snapshot.Results.Find(r => r.Id == expandedTargetId);
             timings = "等待检测";
-            httpNote = resolution = "";
+            resolution = "";
             if (result != null)
             {
                 var parts = new List<string>();
@@ -1920,8 +1916,6 @@ namespace NetPulse
                 if (result.ResponseMs.HasValue) parts.Add("响应 " + result.ResponseMs.Value + "ms");
                 timings = string.Join(" · ", parts);
                 if (result.ResolveMs.HasValue) resolution = "路由解析 " + result.ResolveMs.Value + "ms";
-                if (result.HttpStatus.HasValue)
-                    httpNote = "HTTP " + result.HttpStatus.Value + (result.Success ? "（预期）" : "（非预期）");
             }
             ProbeSample[] samples = null;
             if (snapshot != null && snapshot.History != null) snapshot.History.TryGetValue(expandedTargetId, out samples);
@@ -1966,15 +1960,13 @@ namespace NetPulse
             using (var ink = new SolidBrush(text))
             using (var mute = new SolidBrush(muted))
             {
-                float noteWidth = httpNote.Length == 0 ? 0 : g.MeasureString(httpNote, fonts.Micro).Width + 4f;
-                float timingWidth = width - noteWidth;
+
                 float measured = g.MeasureString(timings, fonts.Micro).Width + 2f;
                 GraphicsState saved = g.Save();
                 g.TranslateTransform(x, rect.Y + 6f);
-                if (measured > timingWidth) g.ScaleTransform(timingWidth / measured, 1f);
+                if (measured > width) g.ScaleTransform(width / measured, 1f);
                 g.DrawString(timings, fonts.Micro, ink, new RectangleF(0, 0, measured, 16f), fonts.LeftCenter);
                 g.Restore(saved);
-                g.DrawString(httpNote, fonts.Micro, mute, new RectangleF(x, rect.Y + 6f, width, 16f), fonts.RightCenter);
                 g.DrawString(sampleStats, fonts.Micro, mute, new RectangleF(x, rect.Y + 24f, width - 92f, 16f), fonts.LeftCenter);
                 g.DrawString(resolution, fonts.Micro, mute, new RectangleF(x, rect.Y + 24f, width, 16f), fonts.RightCenter);
 
@@ -2032,7 +2024,7 @@ namespace NetPulse
             }
             else
             {
-                DesktopUi.DrawSiteIcon(g, new RectangleF(rect.X + 8f, rect.Y + 9f, 26f, 26f), target, null, dark);
+                DesktopUi.DrawSiteIcon(g, new RectangleF(rect.X + 8f, rect.Y + 9f, 26f, 26f), target, null);
             }
 
             bool hasResult = res != null;
@@ -2049,25 +2041,8 @@ namespace NetPulse
 
             using (var ink = new SolidBrush(text))
             {
-                SizeF nameSz = g.MeasureString(target.Name, f.SiteName, 120, f.LeftCenter);
-                float nameW = Math.Min(123f, nameSz.Width + 7f);
-                g.DrawString(target.Name, f.SiteName, ink, new RectangleF(rect.X + 42f, rect.Y + 6f, nameW, 20f), f.LeftCenter);
-
-                var codeRect = new RectangleF(rect.X + 42f + nameW + 5f, rect.Y + 8.5f, 34f, 15f);
-                using (GraphicsPath cp = DesktopUi.Round(codeRect, 4f))
-                using (var cb = new SolidBrush(DesktopUi.WithAlpha(tone, dark ? 38 : 26)))
-                {
-                    g.FillPath(cb, cp);
-                }
-                Color codeInk = DesktopUi.Blend(tone, text, dark ? 0.35 : 0.52);
-                if (rowMotion != null)
-                    rowMotion.CodeBadge.Draw(g, f.Micro, codeInk, codeRect, f.Center, 1.5f);
-                else
-                {
-                    string codeLabel = !hasResult ? "待测" : (res.HttpStatus.HasValue ? res.HttpStatus.Value.ToString(CultureInfo.InvariantCulture) : "ERR");
-                    using (var ct = new SolidBrush(codeInk))
-                        g.DrawString(codeLabel, f.Micro, ct, codeRect, f.Center);
-                }
+                g.DrawString(target.Name, f.SiteName, ink, new RectangleF(rect.X + 42f, rect.Y + 6f,
+                    rect.Width - 172f, 20f), f.LeftCenter);
 
                 var subRect = new RectangleF(rect.X + 42f, rect.Y + 23f, 152f, 14f);
                 if (rowMotion != null)
@@ -2212,6 +2187,24 @@ namespace NetPulse
             pts.Clear();
         }
 
+        private static readonly PointF[] GearOutline = CreateGearOutline();
+
+        private static PointF[] CreateGearOutline()
+        {
+            // Six flat teeth with a recessed shoulder on either side.
+            var points = new PointF[24];
+            for (int i = 0; i < 6; i++)
+            {
+                double angle = i * Math.PI / 3;
+                float c = (float)Math.Cos(angle), s = (float)Math.Sin(angle);
+                points[4 * i] = new PointF(-1.85f * c + 5f * s, -1.85f * s - 5f * c);
+                points[4 * i + 1] = new PointF(-1.3f * c + 7f * s, -1.3f * s - 7f * c);
+                points[4 * i + 2] = new PointF(1.3f * c + 7f * s, 1.3f * s - 7f * c);
+                points[4 * i + 3] = new PointF(1.85f * c + 5f * s, 1.85f * s - 5f * c);
+            }
+            return points;
+        }
+
         private static void DrawIconButton(Graphics g, RectangleF rect, string kind, bool dark, Color accent, Color text,
             float hovered, float pressed)
         {
@@ -2234,14 +2227,11 @@ namespace NetPulse
                 }
                 else
                 {
-                    g.DrawEllipse(pen, cx - 3f, cy - 3f, 6f, 6f);
-                    for (int i = 0; i < 6; i++)
-                    {
-                        double a = i * Math.PI / 3.0;
-                        g.DrawLine(pen,
-                            cx + (float)Math.Cos(a) * 4.5f, cy + (float)Math.Sin(a) * 4.5f,
-                            cx + (float)Math.Cos(a) * 6.2f, cy + (float)Math.Sin(a) * 6.2f);
-                    }
+                    pen.LineJoin = LineJoin.Round;
+                    g.TranslateTransform(cx, cy);
+                    g.DrawPolygon(pen, GearOutline);
+                    g.DrawEllipse(pen, -2.25f, -2.25f, 4.5f, 4.5f);
+                    g.TranslateTransform(-cx, -cy);
                 }
             }
         }

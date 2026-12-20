@@ -131,21 +131,7 @@ button:disabled { opacity: .58; cursor: wait; }
 }
 
 .identity, .button-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.identity > div { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
-.identity strong { font-size: 17px; line-height: 1.15; letter-spacing: -.035em; }
-.identity-caption { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.brand-mark {
-  width: 31px;
-  height: 31px;
-  display: grid;
-  place-items: center;
-  flex: none;
-  border-radius: 9px;
-  color: #acfae4;
-  background: linear-gradient(135deg, #264770, #101e36 78%);
-  border: 1px solid color-mix(in srgb, var(--accent) 70%, #284a79);
-}
-.brand-mark .glyph { width: 21px; height: 21px; }
+.identity { font-size: 17px; line-height: 1.15; letter-spacing: -.035em; }
 
 .icon-button, .button, .text-button {
   display: inline-flex;

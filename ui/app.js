@@ -120,7 +120,7 @@
     img.dataset.siteId = target.Id;
     img.onerror = () => {
       img.onerror = null;
-      img.src = site(target, null);
+      img.src = site({ ...target, IsBuiltin: false }, null);
     };
     img.src = iconFor(target);
     if (!target.IsBuiltin && requestedIcons.get(target.Id) !== target.Url) {
